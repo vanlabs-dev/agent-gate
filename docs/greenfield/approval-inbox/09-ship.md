@@ -1,7 +1,7 @@
 # Ship: approval-inbox
 
 - Date: 2026-11-30
-- Branch: `approval-inbox`. Merge and the tag `v0.1.0` are open (tasks 6.3 and 7.2).
+- Pull request: #16. Every check passed on 2026-11-30. Merge and the tag `v0.1.0` are open (task 7.2).
 - Verify: PASS, in [08-verify.md](08-verify.md). `make e2e-gate` exited 0 on a fresh `kind` cluster.
 
 ## What shipped
@@ -23,7 +23,6 @@
 
 ## Open tasks
 
-- 6.3: the check `gate end-to-end test` passes on the pull request.
 - 7.2: after merge, tag `v0.1.0` on the merge commit and push the tag.
 
 ## Follow-ups

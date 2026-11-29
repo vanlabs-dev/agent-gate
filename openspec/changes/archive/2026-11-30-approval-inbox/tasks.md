@@ -31,7 +31,7 @@ Work on the branch `approval-inbox`. Run `make check` before each push.
 
 - [x] 6.1 Update `gate/deploy/`: Dex config of design decision 7, the gate env and a Secret for the client secret, the readiness probe on `/healthz`. Verify: `make e2e-gate-deploy` brings every pod to ready
 - [x] 6.2 Change `gate/e2e/` to sign in through Dex and decide through the inbox forms, with the host mapping dialer and the cookie jar of design decision 7. Replace the test endpoint helpers. Add scenarios for each brainstorm success signal: approve and replay once, reject then new ref, no session, no CSRF, wrong CSRF, outsider refused, outsider gets 404 on the request page, requester refused, expired request refused, `/test/` route 404, and the `Phase 1 exit` subtest of design decision 8. Verify: `make e2e-gate` exits 0 and lists each subtest as passed
-- [ ] 6.3 Update the `repo-checks` CI job only if a step changes. Verify: the `gate end-to-end test` check passes on the pull request
+- [x] 6.3 Update the `repo-checks` CI job only if a step changes. Verify: the `gate end-to-end test` check passes on the pull request
 
 ## 7. Docs and release
 
