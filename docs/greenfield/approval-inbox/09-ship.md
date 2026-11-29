@@ -19,7 +19,7 @@
 | Specs | `openspec/specs/approval-inbox/`, `openspec/specs/tool-call-approval/` |
 | Archived change | `openspec/changes/archive/2026-11-30-approval-inbox/` |
 | Code and manifests | `gate/` |
-| Risk check of task 1.1 | `~/scratch/2026-11-30-dex-inbox-check/` (throwaway) |
+| Risk check of task 1.1 | Passed on a scratch `kind` cluster, since deleted. The checks are in task 1.1 of the archived `tasks.md` |
 
 ## Open tasks
 
