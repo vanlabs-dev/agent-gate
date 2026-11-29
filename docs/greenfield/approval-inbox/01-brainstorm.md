@@ -29,7 +29,7 @@ Tag `v0.1.0` after the change is archived.
 - The inbox lives in the gate binary, on its own HTTP listener, separate from the `ExtMcp` gRPC port.
 - Server-rendered pages with Go `html/template`. Plain HTML forms. No JavaScript build and no front-end dependencies. Chosen for longevity: stdlib only, nothing to keep current.
 - Sign-in: OIDC authorization code flow with PKCE against Dex on `kind`. Phase 2 swaps to Entra by configuration only.
-- Session in a server-side store, referenced by an `HttpOnly`, `Secure`, `SameSite=Strict` cookie. A CSRF token on every state-changing form.
+- Session in a server-side store, referenced by an `HttpOnly`, `Secure`, `SameSite=Lax` cookie. A CSRF token on every state-changing form. (Was `Strict`; changed by review finding C1 on 2026-11-30.)
 - Approver authorization is a second OPA decision, for example `data.agentgate.approver`, over the approver claims and the request. A non-allow result is a deny. The requester rule stays in Go and runs first.
 - A `Notifier` interface from the start ([ADR 0007](../../adr/0007-web-inbox-before-teams.md)). This change ships one implementation that logs.
 - The inbox code does not import `ExtMcp` types. It calls the approval package.
