@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,8 +58,18 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{store: NewMemoryStore(), clock: &clock{t: time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)}, policy: &switchable{inner: p}}
-	f.gate = &Gate{Policy: f.policy, Store: f.store, Now: f.clock.Now}
+	f.gate = &Gate{Policy: f.policy, Approvers: p, Store: f.store, Now: f.clock.Now}
 	return f
+}
+
+// human is an approver that the kind approver policy allows.
+func human(id string) Approver {
+	return Approver{ID: id, Claims: map[string]any{"email": "human@agent-gate.test", "email_verified": true}}
+}
+
+// outsider is an approver that the kind approver policy refuses.
+func outsider(id string) Approver {
+	return Approver{ID: id, Claims: map[string]any{"email": "outsider@agent-gate.test", "email_verified": true}}
 }
 
 func call(agent, tool, args string) Call {
@@ -87,7 +98,7 @@ func (f *fixture) needsApproval(t *testing.T, c Call) string {
 
 func (f *fixture) approve(t *testing.T, ref string) {
 	t.Helper()
-	if _, err := f.gate.Decide(context.Background(), ref, "approver", true); err != nil {
+	if _, err := f.gate.Decide(context.Background(), ref, human("approver"), true); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -234,7 +245,7 @@ func TestExpiry(t *testing.T) {
 
 	ref = f.needsApproval(t, call("agent-a", "delete_thing", `{"id":"z"}`))
 	f.clock.Add(31 * time.Second)
-	if _, err := f.gate.Decide(context.Background(), ref, "approver", true); !errors.Is(err, ErrExpired) {
+	if _, err := f.gate.Decide(context.Background(), ref, human("approver"), true); !errors.Is(err, ErrExpired) {
 		t.Fatalf("approval after expiry: %v", err)
 	}
 }
@@ -251,22 +262,22 @@ func TestDefaultExpiry(t *testing.T) {
 func TestSelfApproval(t *testing.T) {
 	f := newFixture(t)
 	ref := f.needsApproval(t, call("agent-a", "delete_thing", `{"id":"x"}`))
-	if _, err := f.gate.Decide(context.Background(), ref, "agent-a", true); !errors.Is(err, ErrSelfApproval) {
+	if _, err := f.gate.Decide(context.Background(), ref, human("agent-a"), true); !errors.Is(err, ErrSelfApproval) {
 		t.Fatalf("got %v", err)
 	}
 	if r := f.store.Requests()[0]; r.Status != Pending {
 		t.Fatalf("status %s", r.Status)
 	}
-	if _, err := f.gate.Decide(context.Background(), ref, "agent-b", true); err != nil {
+	if _, err := f.gate.Decide(context.Background(), ref, human("agent-b"), true); err != nil {
 		t.Fatalf("another identity: %v", err)
 	}
 	if r := f.store.Requests()[0]; r.Status != Approved || r.Approver != "agent-b" {
 		t.Fatalf("got %+v", r)
 	}
-	if _, err := f.gate.Decide(context.Background(), ref, "approver", false); !errors.Is(err, ErrNotPending) {
+	if _, err := f.gate.Decide(context.Background(), ref, human("approver"), false); !errors.Is(err, ErrNotPending) {
 		t.Fatalf("second decision: %v", err)
 	}
-	if _, err := f.gate.Decide(context.Background(), "apr_unknown", "approver", true); !errors.Is(err, ErrNotFound) {
+	if _, err := f.gate.Decide(context.Background(), "apr_unknown", human("approver"), true); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown ref: %v", err)
 	}
 }
@@ -275,7 +286,7 @@ func TestRejection(t *testing.T) {
 	f := newFixture(t)
 	c := call("agent-a", "delete_thing", `{"id":"x"}`)
 	ref := f.needsApproval(t, c)
-	if _, err := f.gate.Decide(context.Background(), ref, "approver", false); err != nil {
+	if _, err := f.gate.Decide(context.Background(), ref, human("approver"), false); err != nil {
 		t.Fatal(err)
 	}
 	if again := f.needsApproval(t, c); again == ref {
@@ -329,5 +340,160 @@ func TestRefFormat(t *testing.T) {
 	}
 	if len(ref) != 30 || !strings.HasPrefix(ref, "apr_") {
 		t.Fatalf("ref %q", ref)
+	}
+}
+
+// countingApprover counts the approver policy calls.
+type countingApprover struct {
+	policy.Approver
+	calls atomic.Int32
+}
+
+func (c *countingApprover) Authorize(ctx context.Context, in policy.ApproverInput) policy.ApproverDecision {
+	c.calls.Add(1)
+	return c.Approver.Authorize(ctx, in)
+}
+
+func TestSelfApprovalBeforePolicy(t *testing.T) {
+	f := newFixture(t)
+	counter := &countingApprover{Approver: f.gate.Approvers}
+	f.gate.Approvers = counter
+	ref := f.needsApproval(t, call("agent-a", "delete_thing", `{"id":"x"}`))
+	if _, err := f.gate.Decide(context.Background(), ref, outsider("agent-a"), true); !errors.Is(err, ErrSelfApproval) {
+		t.Fatalf("got %v", err)
+	}
+	if n := counter.calls.Load(); n != 0 {
+		t.Fatalf("approver policy called %d times", n)
+	}
+}
+
+func (f *fixture) last() audit.Entry {
+	x := f.store.Export().Entries
+	return x[len(x)-1].Entry
+}
+
+func TestApproverRefused(t *testing.T) {
+	f := newFixture(t)
+	ref := f.needsApproval(t, call("agent-a", "delete_thing", `{"id":"x"}`))
+	_, err := f.gate.Decide(context.Background(), ref, outsider("u-out"), true)
+	var na *NotAllowedError
+	if !errors.As(err, &na) || na.Reason != "not a listed approver" {
+		t.Fatalf("got %v", err)
+	}
+	if r := f.store.Requests()[0]; r.Status != Pending {
+		t.Fatalf("status %s", r.Status)
+	}
+	e := f.last()
+	if e.Event != audit.EventDecisionRefused || e.Reason == nil || *e.Reason != "not a listed approver" {
+		t.Fatalf("entry %+v", e)
+	}
+	if e.PolicyVersion == nil || *e.PolicyVersion != f.gate.Approvers.Version() {
+		t.Fatalf("policy version %v", e.PolicyVersion)
+	}
+}
+
+func TestNoApproverPolicy(t *testing.T) {
+	f := newFixture(t)
+	f.gate.Approvers = nil
+	ref := f.needsApproval(t, call("agent-a", "delete_thing", `{"id":"x"}`))
+	var na *NotAllowedError
+	if _, err := f.gate.Decide(context.Background(), ref, human("u1"), true); !errors.As(err, &na) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDecisionEntriesHavePolicyVersion(t *testing.T) {
+	f := newFixture(t)
+	f.approve(t, f.needsApproval(t, call("agent-a", "delete_thing", `{"id":"x"}`)))
+	if e := f.last(); e.Event != audit.EventApproved || e.PolicyVersion == nil || *e.PolicyVersion != f.gate.Approvers.Version() {
+		t.Fatalf("approved entry %+v", e)
+	}
+	ref := f.needsApproval(t, call("agent-a", "delete_thing", `{"id":"y"}`))
+	if _, err := f.gate.Decide(context.Background(), ref, human("approver"), false); err != nil {
+		t.Fatal(err)
+	}
+	if e := f.last(); e.Event != audit.EventRejected || e.PolicyVersion == nil {
+		t.Fatalf("rejected entry %+v", e)
+	}
+}
+
+type recordingNotifier struct {
+	mu   sync.Mutex
+	refs []string
+}
+
+func (n *recordingNotifier) Notify(_ context.Context, r Request) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.refs = append(n.refs, r.Ref)
+}
+
+type panicNotifier struct{}
+
+func (panicNotifier) Notify(context.Context, Request) { panic("boom") }
+
+func TestNotifier(t *testing.T) {
+	f := newFixture(t)
+	n := &recordingNotifier{}
+	f.gate.Notifier = n
+	c := call("agent-a", "delete_thing", `{"id":"x"}`)
+	ref := f.needsApproval(t, c)
+	f.needsApproval(t, c)
+	if len(n.refs) != 1 || n.refs[0] != ref {
+		t.Fatalf("notified %v, want [%s]", n.refs, ref)
+	}
+	f.approve(t, ref)
+	f.check(t, c)
+	f.check(t, call("agent-a", "echo", `{}`))
+	if len(n.refs) != 1 {
+		t.Fatalf("notified %v", n.refs)
+	}
+}
+
+func TestNotifierPanicOrNil(t *testing.T) {
+	for name, nf := range map[string]Notifier{"panic": panicNotifier{}, "nil": nil} {
+		f := newFixture(t)
+		f.gate.Notifier = nf
+		v, err := f.gate.Check(context.Background(), call("agent-a", "delete_thing", `{"id":"x"}`))
+		if err != nil || v.Pass || v.Ref == "" {
+			t.Fatalf("%s: got %+v %v", name, v, err)
+		}
+	}
+}
+
+func TestLogNotifier(t *testing.T) {
+	var b strings.Builder
+	n := LogNotifier{InboxURL: "http://inbox/", Logger: slog.New(slog.NewTextHandler(&b, nil))}
+	n.Notify(context.Background(), Request{Ref: "apr_x", Tool: "delete_thing", Target: "t", Agent: "a"})
+	for _, want := range []string{"ref=apr_x", "tool=delete_thing", "link=http://inbox/requests/apr_x"} {
+		if !strings.Contains(b.String(), want) {
+			t.Fatalf("log %q has no %q", b.String(), want)
+		}
+	}
+}
+
+func TestPendingAndGet(t *testing.T) {
+	f := newFixture(t)
+	f.gate.Expiry = time.Minute
+	a := f.needsApproval(t, call("agent-a", "delete_thing", `{"id":"a"}`))
+	f.clock.Add(time.Second)
+	b := f.needsApproval(t, call("agent-a", "delete_thing", `{"id":"b"}`))
+	f.clock.Add(time.Second)
+	c := f.needsApproval(t, call("agent-a", "delete_thing", `{"id":"c"}`))
+	f.approve(t, b)
+	ctx := context.Background()
+	got, err := f.gate.Pending(ctx)
+	if err != nil || len(got) != 2 || got[0].Ref != a || got[1].Ref != c {
+		t.Fatalf("pending %+v %v", got, err)
+	}
+	f.clock.Add(59 * time.Second) // a expires, c has one second left
+	if got, _ := f.gate.Pending(ctx); len(got) != 1 || got[0].Ref != c {
+		t.Fatalf("pending after expiry %+v", got)
+	}
+	if r, err := f.gate.Get(ctx, b); err != nil || r.Status != Approved {
+		t.Fatalf("get %+v %v", r, err)
+	}
+	if _, err := f.gate.Get(ctx, "apr_unknown"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("get unknown: %v", err)
 	}
 }

@@ -58,7 +58,7 @@ func (m *MemoryStore) UseOrRequest(_ context.Context, req Request, now time.Time
 }
 
 // Decide implements Store.
-func (m *MemoryStore) Decide(_ context.Context, ref, approver string, approve bool, now time.Time, decided func(*Request, error) audit.Entry) (Request, error) {
+func (m *MemoryStore) Decide(_ context.Context, ref, approver string, approve bool, now time.Time, authorize func(Request) error, decided func(*Request, error) audit.Entry) (Request, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var r *Request
@@ -67,7 +67,11 @@ func (m *MemoryStore) Decide(_ context.Context, ref, approver string, approve bo
 			r = x
 		}
 	}
-	if err := CheckDecision(r, approver, now); err != nil {
+	err := CheckDecision(r, approver, now)
+	if err == nil {
+		err = authorize(*r)
+	}
+	if err != nil {
 		if aerr := m.append(decided(r, err)); aerr != nil {
 			return Request{}, aerr
 		}
@@ -79,6 +83,31 @@ func (m *MemoryStore) Decide(_ context.Context, ref, approver string, approve bo
 	}
 	r.Approver, r.DecidedAt = approver, now
 	return *r, m.append(decided(r, nil))
+}
+
+// Pending implements Store.
+func (m *MemoryStore) Pending(_ context.Context, now time.Time) ([]Request, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Request
+	for _, r := range m.requests {
+		if r.Status == Pending && now.Before(r.ExpiresAt) {
+			out = append(out, *r)
+		}
+	}
+	return out, nil
+}
+
+// Get implements Store.
+func (m *MemoryStore) Get(_ context.Context, ref string) (Request, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.requests {
+		if r.Ref == ref {
+			return *r, nil
+		}
+	}
+	return Request{}, ErrNotFound
 }
 
 // Requests returns a copy of the stored requests.

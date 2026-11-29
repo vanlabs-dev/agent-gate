@@ -1,5 +1,16 @@
 # The gate and the stub MCP server. The policy ConfigMap agent-gate-policy is
 # created from gate/deploy/policy/ by `make e2e-gate`.
+#
+# The inbox client secret is the test value of agent-gate-inbox in dex.yaml,
+# for this kind cluster only.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: agent-gate-oidc
+  namespace: agent-gate-e2e
+stringData:
+  client-secret: e2e-agent-gate-inbox
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -28,18 +39,24 @@ spec:
               value: 30s
             - name: AGENT_GATE_CHECKPOINT_EVERY
               value: "5"
-            - name: AGENT_GATE_TEST_ENDPOINTS
-              value: "true"
+            - name: AGENT_GATE_INBOX_URL
+              value: http://agent-gate.agent-gate-e2e.svc.cluster.local:8081
             - name: AGENT_GATE_OIDC_ISSUER
               value: http://dex.agent-gate-e2e.svc.cluster.local:5556/dex
-            - name: AGENT_GATE_OIDC_AUDIENCES
-              value: agent-gate
+            - name: AGENT_GATE_OIDC_CLIENT_ID
+              value: agent-gate-inbox
+            - name: AGENT_GATE_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: agent-gate-oidc
+                  key: client-secret
           ports:
             - containerPort: 9001
             - containerPort: 8081
           readinessProbe:
-            tcpSocket:
-              port: 9001
+            httpGet:
+              path: /healthz
+              port: 8081
           volumeMounts:
             - name: policy
               mountPath: /etc/agent-gate/policy

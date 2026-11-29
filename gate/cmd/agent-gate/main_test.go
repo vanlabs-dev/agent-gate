@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -17,66 +16,42 @@ import (
 	"github.com/vanlabs-dev/agent-gate/gate/internal/policy"
 )
 
-// fakeAuth accepts "Bearer <name>" and returns name.
-type fakeAuth struct{}
+var inboxArgs = []string{"-dsn", "x", "-inbox-url", "http://inbox/", "-oidc-issuer", "http://dex", "-oidc-client-id", "agent-gate-inbox"}
 
-func (fakeAuth) Approver(_ context.Context, h string) (string, error) {
-	name, ok := strings.CutPrefix(h, "Bearer ")
-	if !ok || name == "" {
-		return "", identity.ErrNoToken
+func TestParse(t *testing.T) {
+	t.Setenv(secretEnv, "s3cret")
+	if _, err := parse([]string{"-inbox-url", "x"}, io.Discard); err == nil {
+		t.Error("no -dsn passed")
 	}
-	return name, nil
+	if _, err := parse([]string{"-help"}, io.Discard); !errors.Is(err, flag.ErrHelp) {
+		t.Errorf("-help: %v", err)
+	}
+	c, err := parse(inboxArgs, io.Discard)
+	if err != nil || c.Expiry != time.Hour || c.CallerClaim != "sub" || c.Tenant != "local" ||
+		c.InboxAddr != ":8081" || c.InboxURL != "http://inbox" || c.SessionLifetime != 8*time.Hour || c.OIDCClientSecret != "s3cret" {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	for _, removed := range []string{"-test-endpoints", "-oidc-audiences=x", "-http-addr=:1", "-oidc-client-secret=x"} {
+		if _, err := parse(append([]string{removed}, inboxArgs...), io.Discard); err == nil {
+			t.Errorf("%s passed", removed)
+		}
+	}
+	if _, err := parse(append([]string{"-session-lifetime", "0s"}, inboxArgs...), io.Discard); err == nil {
+		t.Error("zero session lifetime passed")
+	}
 }
 
-func newGate(t *testing.T) (*approval.Gate, string) {
-	t.Helper()
-	p, err := policy.Load(context.Background(), "../../deploy/policy")
-	if err != nil {
-		t.Fatal(err)
+func TestParseMissingInbox(t *testing.T) {
+	t.Setenv(secretEnv, "s3cret")
+	for i := 2; i < len(inboxArgs); i += 2 {
+		args := append(append([]string{}, inboxArgs[:i]...), inboxArgs[i+2:]...)
+		if _, err := parse(args, io.Discard); err == nil || !strings.Contains(err.Error(), inboxArgs[i]) {
+			t.Errorf("without %s: %v", inboxArgs[i], err)
+		}
 	}
-	g := &approval.Gate{Policy: p, Store: approval.NewMemoryStore()}
-	v, err := g.Check(context.Background(), approval.Call{Tenant: "local", Agent: "agent-a", Target: "svc", Tool: "delete_thing", Arguments: []byte(`{"id":"x"}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return g, v.Ref
-}
-
-func post(t *testing.T, url, token string) int {
-	t.Helper()
-	req, _ := http.NewRequest(http.MethodPost, url, nil)
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = io.Copy(io.Discard, resp.Body)
-	_ = resp.Body.Close()
-	return resp.StatusCode
-}
-
-func TestTestEndpoint(t *testing.T) {
-	g, ref := newGate(t)
-	srv := httptest.NewServer(testHandler(g, fakeAuth{}))
-	defer srv.Close()
-	url := srv.URL + "/test/requests/" + ref
-
-	if code := post(t, url+"/approve", ""); code != http.StatusUnauthorized {
-		t.Fatalf("no token: %d", code)
-	}
-	if code := post(t, url+"/approve", "agent-a"); code != http.StatusConflict {
-		t.Fatalf("self-approval: %d", code)
-	}
-	if code := post(t, srv.URL+"/test/requests/apr_none/approve", "approver"); code != http.StatusNotFound {
-		t.Fatalf("unknown ref: %d", code)
-	}
-	if code := post(t, url+"/approve", "approver"); code != http.StatusOK {
-		t.Fatalf("approve: %d", code)
-	}
-	if code := post(t, url+"/reject", "approver"); code != http.StatusConflict {
-		t.Fatalf("reject after approve: %d", code)
+	t.Setenv(secretEnv, "")
+	if _, err := parse(inboxArgs, io.Discard); err == nil || !strings.Contains(err.Error(), secretEnv) {
+		t.Errorf("no secret: %v", err)
 	}
 }
 
@@ -90,48 +65,39 @@ func freeAddr(t *testing.T) string {
 	return l.Addr().String()
 }
 
-// TestDefaultStart serves with no authenticator, as with no -test-endpoints,
-// and checks that nothing answers on the HTTP address.
-func TestDefaultStart(t *testing.T) {
-	g, _ := newGate(t)
-	cfg := config{GRPCAddr: freeAddr(t), HTTPAddr: freeAddr(t)}
+// TestServe starts both listeners and checks that the inbox answers and that
+// the test approval endpoint is gone.
+func TestServe(t *testing.T) {
+	p, err := policy.Load(context.Background(), "../../deploy/policy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &approval.Gate{Policy: p, Approvers: p, Store: approval.NewMemoryStore()}
+	cfg := config{GRPCAddr: freeAddr(t), InboxAddr: freeAddr(t)}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, cfg, g, identity.Claims{}, nil) }()
+	go func() { done <- serve(ctx, cfg, g, identity.Claims{}, mux) }()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		c, err := net.Dial("tcp", cfg.GRPCAddr)
+		resp, err := http.Get("http://" + cfg.InboxAddr + "/healthz")
 		if err == nil {
-			_ = c.Close()
+			resp.Body.Close()
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("gRPC listener did not start")
+			t.Fatal("inbox listener did not start")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if c, err := net.Dial("tcp", cfg.HTTPAddr); err == nil {
+	if c, err := net.Dial("tcp", cfg.GRPCAddr); err != nil {
+		t.Fatalf("gRPC listener: %v", err)
+	} else {
 		_ = c.Close()
-		t.Fatal("the test endpoint answers without -test-endpoints")
 	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestParse(t *testing.T) {
-	if _, err := parse([]string{"-dsn", "x", "-test-endpoints"}, io.Discard); err == nil {
-		t.Error("-test-endpoints with no issuer passed")
-	}
-	if _, err := parse(nil, io.Discard); err == nil {
-		t.Error("no -dsn passed")
-	}
-	if _, err := parse([]string{"-help"}, io.Discard); !errors.Is(err, flag.ErrHelp) {
-		t.Errorf("-help: %v", err)
-	}
-	c, err := parse([]string{"-dsn", "x", "-oidc-audiences", "agent-gate, other"}, io.Discard)
-	if err != nil || c.Expiry != time.Hour || c.CallerClaim != "sub" || c.Tenant != "local" || len(c.OIDCAudiences) != 2 {
-		t.Fatalf("defaults: %+v %v", c, err)
 	}
 }

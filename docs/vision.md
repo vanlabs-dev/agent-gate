@@ -76,4 +76,4 @@ This repo is also a public portfolio. Each claim in it must link to evidence:
 
 ## Status
 
-Phase 0 of the [roadmap](roadmap.md) is complete, and Phase 1 started on 2026-11-24. A compatibility test on `kind` proves the integration with agentgateway ([ADR 0002](adr/0002-integrate-through-agentgateway-extmcp.md)). The gate core shipped on 2026-11-25 and runs on `kind`. The approval inbox is next, then the tag `v0.1.0`.
+Phases 0 and 1 of the [roadmap](roadmap.md) are complete. A compatibility test on `kind` proves the integration with agentgateway ([ADR 0002](adr/0002-integrate-through-agentgateway-extmcp.md)). The gate core shipped on 2026-11-25 and the approval inbox on 2026-11-30, both on `kind`, with the tag `v0.1.0`. Phase 2, on Azure, is next.

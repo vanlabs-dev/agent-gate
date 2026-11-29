@@ -1,0 +1,9 @@
+{{template "head" "Pending requests"}}{{template "signout" .}}
+<h1>Pending requests</h1>
+{{if .Items}}<table>
+<thead><tr><th>Reference</th><th>Tool</th><th>Target</th><th>Caller</th><th>Created</th><th>Expires</th></tr></thead>
+<tbody>
+{{range .Items}}<tr><td><a href="/requests/{{.Ref}}">{{.Ref}}</a></td><td>{{.Tool}}</td><td>{{.Target}}</td><td>{{.Agent}}</td><td>{{.Created}}</td><td>{{.Expires}}</td></tr>
+{{end}}</tbody>
+</table>{{else}}<p>No pending request.</p>{{end}}
+{{template "foot"}}

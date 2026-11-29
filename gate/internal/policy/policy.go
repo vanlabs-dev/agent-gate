@@ -1,7 +1,8 @@
 // Package policy decides a tool call: allow, deny or needs approval.
 //
-// The Decider interface hides the engine. The OPA implementation evaluates
-// data.agentgate.decision over Rego files loaded once from a directory.
+// The Decider and Approver interfaces hide the engine. The OPA implementation
+// evaluates data.agentgate.decision and data.agentgate.approver over Rego files
+// loaded once from a directory.
 package policy
 
 import (
@@ -52,14 +53,63 @@ type Decider interface {
 	Version() string
 }
 
+// ApproverRequest is the request an approver decides, without its status.
+type ApproverRequest struct {
+	Ref    string `json:"ref"`
+	Tenant string `json:"tenant"`
+	Agent  string `json:"agent"`
+	Target string `json:"target"`
+	Tool   string `json:"tool"`
+	// Arguments is the decoded JSON arguments, or nil when absent.
+	Arguments any `json:"arguments"`
+}
+
+// ApproverIdentity is the signed-in approver.
+type ApproverIdentity struct {
+	// ID is the value of the caller claim.
+	ID string `json:"id"`
+	// Claims holds the ID token claims.
+	Claims map[string]any `json:"claims"`
+}
+
+// ApproverInput is what policy reads for one decision on a request.
+type ApproverInput struct {
+	Approver ApproverIdentity `json:"approver"`
+	Request  ApproverRequest  `json:"request"`
+}
+
+// ApproverDecision is the approver policy outcome. Reason is set for a
+// refusal and may be set for an allow.
+type ApproverDecision struct {
+	Allow  bool
+	Reason string
+}
+
+// Approver decides whether an identity may decide a request. Authorize never
+// fails: an error is a refusal.
+type Approver interface {
+	Authorize(ctx context.Context, in ApproverInput) ApproverDecision
+	// Version identifies the loaded policy.
+	Version() string
+}
+
 // Query is the decision document the gate evaluates.
 const Query = "data.agentgate.decision"
 
-// OPA is the Decider backed by embedded OPA.
+// ApproverQuery is the approver document the gate evaluates.
+const ApproverQuery = "data.agentgate.approver"
+
+// OPA is the Decider and Approver backed by embedded OPA.
 type OPA struct {
-	query   rego.PreparedEvalQuery
-	version string
+	query    rego.PreparedEvalQuery
+	approver rego.PreparedEvalQuery
+	version  string
 }
+
+var (
+	_ Decider  = (*OPA)(nil)
+	_ Approver = (*OPA)(nil)
+)
 
 // Load reads each top-level *.rego file in dir, follows symlinks, skips names
 // that start with ".", and prepares the query. It fails when a file does not
@@ -72,15 +122,25 @@ func Load(ctx context.Context, dir string) (*OPA, error) {
 	if len(files) == 0 {
 		return nil, fmt.Errorf("policy: no .rego file in %s", dir)
 	}
-	opts := []func(*rego.Rego){rego.Query(Query)}
-	for _, f := range files {
-		opts = append(opts, rego.Module(filepath.Join(dir, f.name), string(f.content)))
+	prepare := func(query string) (rego.PreparedEvalQuery, error) {
+		opts := []func(*rego.Rego){rego.Query(query)}
+		for _, f := range files {
+			opts = append(opts, rego.Module(filepath.Join(dir, f.name), string(f.content)))
+		}
+		q, err := rego.New(opts...).PrepareForEval(ctx)
+		if err != nil {
+			return q, fmt.Errorf("policy: %w", err)
+		}
+		return q, nil
 	}
-	q, err := rego.New(opts...).PrepareForEval(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("policy: %w", err)
+	o := &OPA{version: version(files)}
+	if o.query, err = prepare(Query); err != nil {
+		return nil, err
 	}
-	return &OPA{query: q, version: version(files)}, nil
+	if o.approver, err = prepare(ApproverQuery); err != nil {
+		return nil, err
+	}
+	return o, nil
 }
 
 type file struct {
@@ -162,4 +222,29 @@ func (o *OPA) Decide(ctx context.Context, in Input) Decision {
 	default:
 		return Decision{Deny, fmt.Sprintf("policy returned invalid outcome %q", outcome)}
 	}
+}
+
+// Authorize evaluates the approver document. An error, an undefined document or
+// a value that is not an object with a boolean allow is a refusal.
+func (o *OPA) Authorize(ctx context.Context, in ApproverInput) ApproverDecision {
+	rs, err := o.approver.Eval(ctx, rego.EvalInput(in))
+	if err != nil {
+		return ApproverDecision{Reason: "approver policy error: " + err.Error()}
+	}
+	if len(rs) != 1 || len(rs[0].Expressions) != 1 {
+		return ApproverDecision{Reason: "approver policy defines no decision"}
+	}
+	doc, ok := rs[0].Expressions[0].Value.(map[string]any)
+	if !ok {
+		return ApproverDecision{Reason: "approver policy decision is not an object"}
+	}
+	allow, ok := doc["allow"].(bool)
+	if !ok {
+		return ApproverDecision{Reason: "approver policy decision has no boolean allow"}
+	}
+	reason, _ := doc["reason"].(string)
+	if !allow && reason == "" {
+		reason = "approver policy refused"
+	}
+	return ApproverDecision{Allow: allow, Reason: reason}
 }
