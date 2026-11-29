@@ -13,14 +13,22 @@ data:
     web:
       http: 0.0.0.0:5556
     oauth2:
-      grantTypes: [authorization_code, refresh_token, client_credentials]
+      grantTypes: [authorization_code, refresh_token, client_credentials, password]
+      skipApprovalScreen: true
+      # The password grant of agent-gate-cli signs in with the static users.
+      passwordConnector: local
     enablePasswordDB: true
-    # For approval-inbox. The hash is of the word "password", from the Dex examples.
+    # Each hash is of the word "password", from the Dex examples. The approver
+    # policy allows human and refuses outsider.
     staticPasswords:
       - email: human@agent-gate.test
         hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
         username: human
         userID: 4d1d9a2c-8f0e-4b8e-9a51-7f3c2d6e1b10
+      - email: outsider@agent-gate.test
+        hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+        username: outsider
+        userID: 9b7e3f10-2c4d-4a6b-8e1f-5d0c9a8b7e62
     staticClients:
       - id: agent-a
         name: agent-a
@@ -30,16 +38,23 @@ data:
         name: agent-b
         secret: e2e-agent-b
         grantTypes: [client_credentials]
-      - id: approver
-        name: approver
-        secret: e2e-approver
-        grantTypes: [client_credentials]
+      # The inbox sign-in. The secret is in the Secret agent-gate-oidc of gate.yaml.
+      - id: agent-gate-inbox
+        name: agent-gate-inbox
+        secret: e2e-agent-gate-inbox
+        grantTypes: [authorization_code]
+        redirectURIs: [http://agent-gate.agent-gate-e2e.svc.cluster.local:8081/callback]
+      # A human as the caller of a call, for the self-approval test.
+      - id: agent-gate-cli
+        name: agent-gate-cli
+        secret: e2e-agent-gate-cli
+        grantTypes: [password]
       # The shared audience. A token request with the scope
       # audience:server:client_id:agent-gate gets aud [agent-gate, <client>].
       - id: agent-gate
         name: agent-gate
         secret: e2e-agent-gate
-        trustedPeers: [agent-a, agent-b, approver]
+        trustedPeers: [agent-a, agent-b, agent-gate-cli]
 ---
 apiVersion: apps/v1
 kind: Deployment

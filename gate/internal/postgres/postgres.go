@@ -217,7 +217,7 @@ func (s *Store) UseOrRequest(ctx context.Context, req approval.Request, now time
 }
 
 // Decide implements approval.Store.
-func (s *Store) Decide(ctx context.Context, ref, approver string, approve bool, now time.Time, decided func(*approval.Request, error) audit.Entry) (approval.Request, error) {
+func (s *Store) Decide(ctx context.Context, ref, approver string, approve bool, now time.Time, authorize func(approval.Request) error, decided func(*approval.Request, error) audit.Entry) (approval.Request, error) {
 	var out approval.Request
 	var refused error
 	err := s.locked(ctx, func(tx pgx.Tx) error {
@@ -229,7 +229,11 @@ func (s *Store) Decide(ctx context.Context, ref, approver string, approve bool, 
 		case !errors.Is(err, pgx.ErrNoRows):
 			return err
 		}
-		if refused = approval.CheckDecision(rp, approver, now); refused != nil {
+		refused = approval.CheckDecision(rp, approver, now)
+		if refused == nil {
+			refused = authorize(r)
+		}
+		if refused != nil {
 			return s.appendEntry(ctx, tx, decided(rp, refused))
 		}
 		status := approval.Rejected
@@ -251,6 +255,40 @@ func (s *Store) Decide(ctx context.Context, ref, approver string, approve bool, 
 		return approval.Request{}, refused
 	}
 	return out, nil
+}
+
+// Pending implements approval.Store.
+func (s *Store) Pending(ctx context.Context, now time.Time) ([]approval.Request, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+requestColumns+` FROM approval_requests
+		WHERE status = 'pending' AND expires_at > $1 ORDER BY created_at, ref`, now)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: %w", err)
+	}
+	defer rows.Close()
+	var out []approval.Request
+	for rows.Next() {
+		r, err := scanRequest(rows)
+		if err != nil {
+			return nil, fmt.Errorf("postgres: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: %w", err)
+	}
+	return out, nil
+}
+
+// Get implements approval.Store.
+func (s *Store) Get(ctx context.Context, ref string) (approval.Request, error) {
+	r, err := scanRequest(s.pool.QueryRow(ctx, `SELECT `+requestColumns+` FROM approval_requests WHERE ref = $1`, ref))
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return approval.Request{}, approval.ErrNotFound
+	case err != nil:
+		return approval.Request{}, fmt.Errorf("postgres: %w", err)
+	}
+	return r, nil
 }
 
 // Export reads the audit log in seq order.

@@ -148,13 +148,23 @@ C keeps agentgateway in front and lets the gate execute after approval. It adds 
 
 - AKS workload identity gives the agent pod a managed identity. That identity is the credential for an Entra Agent ID blueprint.
 - Policy can use these [token claims](https://learn.microsoft.com/en-us/entra/agent-id/agent-token-claims): `tid`, `azp`, `oid`, `idtyp`, `roles`, and the agent markers `xms_act_fct` and `xms_sub_fct`.
-- The approver signs in to the inbox with Entra OIDC.
+- The approver signs in to the inbox with the OIDC authorization code flow and PKCE: Dex on `kind`, Entra from Phase 2, by configuration only. The approver identity is the ID token claim named by the caller setting, so the route must forward that claim under its own name (`sub: jwt.sub`). From Phase 2 the caller claim is `oid`, because Entra `sub` is pairwise per application and the inbox client and the API would see different values for one human.
 - The gate reads the caller from one configured metadata key (default `sub`, `oid` from Phase 2) and the tenant from another (`tid` from Phase 2), or uses a fixed tenant. The route must forward each key, for example `oid: jwt.oid`.
 - On `kind`, Dex v2.46.1 takes the place of Entra. Agents get tokens with the `client_credentials` grant, with the shared audience `agent-gate`. agentgateway reads the Dex JWKS through a remote `jwks` with a `backendRef` to the Dex service.
 
 ### Policy
 
 The gate embeds OPA. It evaluates `data.agentgate.decision` over the Rego files of one directory, with input `{tenant, agent, target, tool, arguments, claims}`, and expects `{"outcome": "allow" | "deny" | "approve", "reason": string}`. Anything else is a deny. The [tool-call-policy spec](../../openspec/specs/tool-call-policy/spec.md) holds the contract.
+
+An approver needs a second decision, `data.agentgate.approver`, from the same files. Its input is `{approver: {id, claims}, request: {ref, tenant, agent, target, tool, arguments}}` and it must return `{"allow": bool, "reason": string}`. Anything else refuses the decision. The requester rule runs first, in Go. Both run inside the decision transaction, and each decision entry in the audit log holds the policy version. The [tool-call-approval spec](../../openspec/specs/tool-call-approval/spec.md) holds the contract.
+
+### Inbox
+
+- The gate serves the inbox on its own HTTP listener, beside the `ExtMcp` gRPC listener. Pages are server-rendered with Go `html/template`, with no JavaScript and no style sheet.
+- Sessions are rows in Postgres. The cookie `__Host-agent-gate` holds only a random id, and the table holds its SHA-256. The cookie is `HttpOnly`, `Secure` and `SameSite=Lax`, so the cross-site return from the issuer carries it. Each POST carries a CSRF token, and no `GET` changes state.
+- The pending list and each request page show only what the approver policy allows. A request page shows the full canonical arguments.
+- The gate calls a `Notifier` once for each new pending request. Phase 1 ships one that writes a log line with the inbox link. Teams in Phase 5 is a second one, and it must queue its work, because `Notify` runs before the verdict goes back to the gateway.
+- The [approval-inbox spec](../../openspec/specs/approval-inbox/spec.md) holds the contract.
 
 ### Transport independence
 

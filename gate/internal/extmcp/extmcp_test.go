@@ -30,7 +30,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	store := approval.NewMemoryStore()
-	gate := &approval.Gate{Policy: p, Store: store}
+	gate := &approval.Gate{Policy: p, Approvers: p, Store: store}
 	lis := bufconn.Listen(1 << 20)
 	g := grpc.NewServer()
 	Register(g, &Server{Gate: gate})
@@ -101,7 +101,7 @@ func TestCheckRequest(t *testing.T) {
 	if !ok {
 		t.Fatalf("needs approval: %q", r)
 	}
-	if _, err := h.gate.Decide(context.Background(), ref, "approver", true); err != nil {
+	if _, err := h.gate.Decide(context.Background(), ref, approval.Approver{ID: "approver", Claims: map[string]any{"email": "human@agent-gate.test", "email_verified": true}}, true); err != nil {
 		t.Fatal(err)
 	}
 	replay := request(t, "agent-a", svc, `{"_meta":{"progressToken":2},"name":"delete_thing","arguments":{"id":"x"}}`)

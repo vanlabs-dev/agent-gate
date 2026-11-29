@@ -27,3 +27,29 @@ func TestDeployPolicy(t *testing.T) {
 		}
 	}
 }
+
+// TestDeployApprover runs the kind approver rule for each Dex user.
+func TestDeployApprover(t *testing.T) {
+	o, err := Load(context.Background(), "../../deploy/policy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		claims map[string]any
+		want   bool
+	}{
+		{"human", map[string]any{"email": "human@agent-gate.test", "email_verified": true}, true},
+		{"outsider", map[string]any{"email": "outsider@agent-gate.test", "email_verified": true}, false},
+		{"unverified", map[string]any{"email": "human@agent-gate.test", "email_verified": false}, false},
+		{"no email", map[string]any{}, false},
+	} {
+		got := o.Authorize(context.Background(), ApproverInput{
+			Approver: ApproverIdentity{ID: "u1", Claims: tc.claims},
+			Request:  ApproverRequest{Tool: "delete_thing"},
+		})
+		if got.Allow != tc.want || (!got.Allow && got.Reason == "") {
+			t.Errorf("%s: got %+v, want allow %v", tc.name, got, tc.want)
+		}
+	}
+}

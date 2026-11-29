@@ -8,7 +8,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -27,13 +26,15 @@ import (
 	"github.com/vanlabs-dev/agent-gate/gate/internal/approval"
 	"github.com/vanlabs-dev/agent-gate/gate/internal/extmcp"
 	"github.com/vanlabs-dev/agent-gate/gate/internal/identity"
+	"github.com/vanlabs-dev/agent-gate/gate/internal/inbox"
 	"github.com/vanlabs-dev/agent-gate/gate/internal/policy"
 	"github.com/vanlabs-dev/agent-gate/gate/internal/postgres"
 )
 
 type config struct {
 	GRPCAddr        string
-	HTTPAddr        string
+	InboxAddr       string
+	InboxURL        string
 	PolicyDir       string
 	DSN             string
 	CallerClaim     string
@@ -42,10 +43,16 @@ type config struct {
 	Expiry          time.Duration
 	LogID           string
 	CheckpointEvery int
-	TestEndpoints   bool
 	OIDCIssuer      string
-	OIDCAudiences   []string
+	OIDCClientID    string
+	// OIDCClientSecret comes from AGENT_GATE_OIDC_CLIENT_SECRET only, never a
+	// flag, so it is not in the process arguments.
+	OIDCClientSecret string
+	SessionLifetime  time.Duration
 }
+
+// secretEnv holds the OIDC client secret.
+const secretEnv = "AGENT_GATE_OIDC_CLIENT_SECRET"
 
 func env(name, def string) string {
 	if v, ok := os.LookupEnv(name); ok {
@@ -59,39 +66,49 @@ func parse(args []string, stderr io.Writer) (config, error) {
 	fs := flag.NewFlagSet("agent-gate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&c.GRPCAddr, "grpc-addr", env("AGENT_GATE_GRPC_ADDR", ":9001"), "ExtMcp gRPC listen address (AGENT_GATE_GRPC_ADDR)")
-	fs.StringVar(&c.HTTPAddr, "http-addr", env("AGENT_GATE_HTTP_ADDR", ":8081"), "test endpoint listen address (AGENT_GATE_HTTP_ADDR)")
+	fs.StringVar(&c.InboxAddr, "inbox-addr", env("AGENT_GATE_INBOX_ADDR", ":8081"), "inbox HTTP listen address (AGENT_GATE_INBOX_ADDR)")
+	fs.StringVar(&c.InboxURL, "inbox-url", env("AGENT_GATE_INBOX_URL", ""), "external base URL of the inbox, for the redirect URL and links (AGENT_GATE_INBOX_URL)")
 	fs.StringVar(&c.PolicyDir, "policy-dir", env("AGENT_GATE_POLICY_DIR", "/etc/agent-gate/policy"), "directory of .rego files (AGENT_GATE_POLICY_DIR)")
 	fs.StringVar(&c.DSN, "dsn", env("AGENT_GATE_DSN", ""), "Postgres connection string (AGENT_GATE_DSN)")
-	fs.StringVar(&c.CallerClaim, "caller-claim", env("AGENT_GATE_CALLER_CLAIM", identity.DefaultCallerClaim), "metadata key of the caller (AGENT_GATE_CALLER_CLAIM)")
+	fs.StringVar(&c.CallerClaim, "caller-claim", env("AGENT_GATE_CALLER_CLAIM", identity.DefaultCallerClaim), "metadata key of the caller and ID token claim of the approver (AGENT_GATE_CALLER_CLAIM)")
 	fs.StringVar(&c.TenantClaim, "tenant-claim", env("AGENT_GATE_TENANT_CLAIM", ""), "metadata key of the tenant; empty uses -tenant (AGENT_GATE_TENANT_CLAIM)")
 	fs.StringVar(&c.Tenant, "tenant", env("AGENT_GATE_TENANT", identity.DefaultTenant), "fixed tenant when no tenant claim is set (AGENT_GATE_TENANT)")
 	expiry := fs.String("expiry", env("AGENT_GATE_EXPIRY", approval.DefaultExpiry.String()), "approval expiry (AGENT_GATE_EXPIRY)")
 	fs.StringVar(&c.LogID, "log-id", env("AGENT_GATE_LOG_ID", "local"), "audit log id (AGENT_GATE_LOG_ID)")
 	every := fs.String("checkpoint-every", env("AGENT_GATE_CHECKPOINT_EVERY", fmt.Sprint(postgres.DefaultCheckpointEvery)), "entries between checkpoints (AGENT_GATE_CHECKPOINT_EVERY)")
-	fs.BoolVar(&c.TestEndpoints, "test-endpoints", env("AGENT_GATE_TEST_ENDPOINTS", "") == "true", "serve the test approval endpoint (AGENT_GATE_TEST_ENDPOINTS=true)")
-	fs.StringVar(&c.OIDCIssuer, "oidc-issuer", env("AGENT_GATE_OIDC_ISSUER", ""), "issuer of test endpoint tokens (AGENT_GATE_OIDC_ISSUER)")
-	audiences := fs.String("oidc-audiences", env("AGENT_GATE_OIDC_AUDIENCES", ""), "comma-separated accepted audiences (AGENT_GATE_OIDC_AUDIENCES)")
+	fs.StringVar(&c.OIDCIssuer, "oidc-issuer", env("AGENT_GATE_OIDC_ISSUER", ""), "OIDC issuer of the inbox sign-in (AGENT_GATE_OIDC_ISSUER)")
+	fs.StringVar(&c.OIDCClientID, "oidc-client-id", env("AGENT_GATE_OIDC_CLIENT_ID", ""), "OIDC client id of the inbox; the secret is in "+secretEnv+" (AGENT_GATE_OIDC_CLIENT_ID)")
+	lifetime := fs.String("session-lifetime", env("AGENT_GATE_SESSION_LIFETIME", inbox.DefaultLifetime.String()), "inbox session lifetime (AGENT_GATE_SESSION_LIFETIME)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
+	c.OIDCClientSecret = os.Getenv(secretEnv)
 	var err error
 	if c.Expiry, err = time.ParseDuration(*expiry); err != nil || c.Expiry <= 0 {
 		return c, fmt.Errorf("invalid -expiry %q", *expiry)
 	}
+	if c.SessionLifetime, err = time.ParseDuration(*lifetime); err != nil || c.SessionLifetime <= 0 {
+		return c, fmt.Errorf("invalid -session-lifetime %q", *lifetime)
+	}
 	if _, err := fmt.Sscan(*every, &c.CheckpointEvery); err != nil || c.CheckpointEvery <= 0 {
 		return c, fmt.Errorf("invalid -checkpoint-every %q", *every)
-	}
-	for _, a := range strings.Split(*audiences, ",") {
-		if a = strings.TrimSpace(a); a != "" {
-			c.OIDCAudiences = append(c.OIDCAudiences, a)
-		}
 	}
 	if c.DSN == "" {
 		return c, errors.New("-dsn is required")
 	}
-	if c.TestEndpoints && (c.OIDCIssuer == "" || len(c.OIDCAudiences) == 0) {
-		return c, errors.New("-test-endpoints needs -oidc-issuer and -oidc-audiences")
+	// A gate that can hold a call but not decide it is not useful.
+	var missing []string
+	for _, m := range []struct{ name, value string }{
+		{"-inbox-url", c.InboxURL}, {"-oidc-issuer", c.OIDCIssuer}, {"-oidc-client-id", c.OIDCClientID}, {secretEnv, c.OIDCClientSecret},
+	} {
+		if m.value == "" {
+			missing = append(missing, m.name)
+		}
 	}
+	if len(missing) > 0 {
+		return c, fmt.Errorf("the inbox needs %s", strings.Join(missing, ", "))
+	}
+	c.InboxURL = strings.TrimRight(c.InboxURL, "/")
 	return c, nil
 }
 
@@ -123,25 +140,23 @@ func run(args []string) error {
 	}
 	defer store.Close()
 	claims := identity.Claims{Caller: cfg.CallerClaim, Tenant: cfg.TenantClaim, StaticTenant: cfg.Tenant}
-	var auth authenticator
-	if cfg.TestEndpoints {
-		if auth, err = identity.NewVerifier(ctx, cfg.OIDCIssuer, cfg.OIDCAudiences, claims); err != nil {
-			return err
-		}
+	auth, err := inbox.NewOIDC(ctx, inbox.OIDCConfig{
+		Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,
+		RedirectURL: cfg.InboxURL + "/callback", CallerClaim: claims.CallerKey(),
+	})
+	if err != nil {
+		return err
 	}
-	gate := &approval.Gate{Policy: p, Store: store, Expiry: cfg.Expiry}
-	slog.Info("agent-gate starts", "policy_version", p.Version(), "test_endpoints", cfg.TestEndpoints)
-	return serve(ctx, cfg, gate, claims, auth)
+	gate := &approval.Gate{Policy: p, Approvers: p, Store: store, Expiry: cfg.Expiry,
+		Notifier: approval.LogNotifier{InboxURL: cfg.InboxURL}}
+	in := &inbox.Server{Gate: gate, Sessions: store, Auth: auth, Lifetime: cfg.SessionLifetime}
+	slog.Info("agent-gate starts", "policy_version", p.Version(), "inbox_url", cfg.InboxURL)
+	return serve(ctx, cfg, gate, claims, in.Handler())
 }
 
-// authenticator returns the approver of an Authorization header.
-type authenticator interface {
-	Approver(ctx context.Context, authorization string) (string, error)
-}
-
-// serve runs the gRPC listener, and the test HTTP listener when auth is not
-// nil, until ctx ends or a listener fails.
-func serve(ctx context.Context, cfg config, gate *approval.Gate, claims identity.Claims, auth authenticator) error {
+// serve runs the gRPC listener and the inbox listener until ctx ends or a
+// listener fails.
+func serve(ctx context.Context, cfg config, gate *approval.Gate, claims identity.Claims, inboxHandler http.Handler) error {
 	lis, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {
 		return err
@@ -152,48 +167,17 @@ func serve(ctx context.Context, cfg config, gate *approval.Gate, claims identity
 	go func() { errc <- g.Serve(lis) }()
 	defer g.Stop()
 
-	if auth != nil {
-		hl, err := net.Listen("tcp", cfg.HTTPAddr)
-		if err != nil {
-			return err
-		}
-		h := &http.Server{Handler: testHandler(gate, auth), ReadHeaderTimeout: 5 * time.Second}
-		go func() { errc <- h.Serve(hl) }()
-		defer h.Close()
+	hl, err := net.Listen("tcp", cfg.InboxAddr)
+	if err != nil {
+		return err
 	}
+	h := &http.Server{Handler: inboxHandler, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 64 << 10}
+	go func() { errc <- h.Serve(hl) }()
+	defer h.Close()
 	select {
 	case <-ctx.Done():
 		return nil
 	case err := <-errc:
 		return err
 	}
-}
-
-// testHandler serves the test approval endpoint. approval-inbox replaces it.
-func testHandler(gate *approval.Gate, auth authenticator) http.Handler {
-	decide := func(approve bool) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			approver, err := auth.Approver(r.Context(), r.Header.Get("Authorization"))
-			if err != nil {
-				http.Error(w, "unauthorized: "+err.Error(), http.StatusUnauthorized)
-				return
-			}
-			req, err := gate.Decide(r.Context(), r.PathValue("ref"), approver, approve)
-			switch {
-			case errors.Is(err, approval.ErrNotFound):
-				http.Error(w, err.Error(), http.StatusNotFound)
-			case errors.Is(err, approval.ErrSelfApproval), errors.Is(err, approval.ErrNotPending), errors.Is(err, approval.ErrExpired):
-				http.Error(w, err.Error(), http.StatusConflict)
-			case err != nil:
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-			default:
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]string{"ref": req.Ref, "status": string(req.Status), "approver": req.Approver})
-			}
-		}
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /test/requests/{ref}/approve", decide(true))
-	mux.HandleFunc("POST /test/requests/{ref}/reject", decide(false))
-	return mux
 }

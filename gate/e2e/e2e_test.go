@@ -2,7 +2,9 @@
 
 // Package e2e tests the gate end to end on the kind cluster of
 // `make e2e-gate`: agentgateway, Dex, Postgres, the gate and the stub MCP
-// server. Each subtest of TestE2E is one scenario of the gate-core specs.
+// server. Each subtest of TestE2E is one scenario of the gate-core and
+// approval-inbox specs. A human signs in to the inbox through Dex and decides
+// with its forms, with no browser: see browser.go.
 //
 // The gate keeps its state between scenarios, so each scenario uses its own
 // argument values.
@@ -40,13 +42,13 @@ const (
 	expiry = 30 * time.Second
 )
 
-var secrets = map[string]string{"agent-a": "e2e-agent-a", "agent-b": "e2e-agent-b", "approver": "e2e-approver"}
+var secrets = map[string]string{"agent-a": "e2e-agent-a", "agent-b": "e2e-agent-b", "agent-gate-cli": "e2e-agent-gate-cli"}
 
 var (
 	gatewayURL string // the gateway, no path
 	mcpURL     string // stub MCP server, test-only endpoints
-	dexURL     string
-	gateURL    string // the gate's test approval endpoint
+	dexURL     string // Dex, through its port-forward
+	inboxLocal string // the inbox, through its port-forward
 	pgPort     string // Postgres, for the audit export
 )
 
@@ -68,7 +70,7 @@ func run(m *testing.M) (int, error) {
 		{"service/gateway", 8080, &gatewayURL},
 		{"service/stub-mcp", 8080, &mcpURL},
 		{"service/dex", 5556, &dexURL},
-		{"service/agent-gate", 8081, &gateURL},
+		{"service/agent-gate", 8081, &inboxLocal},
 		{"service/postgres", 5432, &pgPort},
 	}
 	for _, f := range forwards {
@@ -80,7 +82,15 @@ func run(m *testing.M) (int, error) {
 		*f.base = base
 	}
 	pgPort = strings.TrimPrefix(pgPort, "http://127.0.0.1:")
+	hostMap = map[string]string{
+		dexHost:   strings.TrimPrefix(dexURL, "http://"),
+		inboxHost: strings.TrimPrefix(inboxLocal, "http://"),
+	}
 	if err := waitForGateway(); err != nil {
+		return 0, err
+	}
+	var err error
+	if human, err = signIn("human@agent-gate.test"); err != nil {
 		return 0, err
 	}
 	return m.Run(), nil
@@ -175,6 +185,30 @@ func dexToken(client string) (string, error) {
 	return body.AccessToken, nil
 }
 
+// humanToken returns a password-grant access token for a Dex user, with the
+// shared audience agent-gate, so the human can make a call as the caller.
+func humanToken(email string) (string, error) {
+	form := url.Values{"grant_type": {"password"}, "username": {email}, "password": {"password"}, "scope": {audienceScope + " email"}}
+	req, err := http.NewRequest(http.MethodPost, dexURL+"/dex/token", strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
+	req.SetBasicAuth("agent-gate-cli", secrets["agent-gate-cli"])
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var body struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || body.AccessToken == "" {
+		return "", fmt.Errorf("dex password token for %s: status %d: %v", email, resp.StatusCode, err)
+	}
+	return body.AccessToken, nil
+}
+
 // dexSub is the sub that Dex writes for a client_credentials token: base64url,
 // no padding, of a protobuf whose field 1 is the client id.
 func dexSub(client string) string {
@@ -223,6 +257,10 @@ type env struct {
 	ctx context.Context
 }
 
+// human is the signed-in inbox of human@agent-gate.test, shared by the
+// scenarios. The approver policy allows it.
+var human *browser
+
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -251,6 +289,11 @@ func (e *env) session(client string) *mcp.ClientSession {
 	if err != nil {
 		e.Fatal(err)
 	}
+	return e.sessionWith(client, token)
+}
+
+func (e *env) sessionWith(client, token string) *mcp.ClientSession {
+	e.Helper()
 	s, err := connect(e.ctx, "/mcp", token)
 	if err != nil {
 		e.Fatalf("connect as %s: %v", client, err)
@@ -310,30 +353,10 @@ func (e *env) upstreamCalls(want int) []upstreamCall {
 	return calls
 }
 
-// decide posts a decision on ref with a token of client ("" for no token)
-// and returns the status code.
-func (e *env) decide(ref, action, client string) int {
-	e.Helper()
-	req, _ := http.NewRequest(http.MethodPost, gateURL+"/test/requests/"+ref+"/"+action, nil)
-	if client != "" {
-		token, err := dexToken(client)
-		if err != nil {
-			e.Fatal(err)
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		e.Fatal(err)
-	}
-	resp.Body.Close()
-	return resp.StatusCode
-}
-
 func (e *env) approve(ref string) {
 	e.Helper()
-	if code := e.decide(ref, "approve", "approver"); code != http.StatusOK {
-		e.Fatalf("approve %s: status %d", ref, code)
+	if code, status := human.decide(e.T, ref, "approve", human.csrf); code != http.StatusOK || status != "approved" {
+		e.Fatalf("approve %s: status %d, request %q", ref, code, status)
 	}
 }
 
@@ -378,6 +401,9 @@ func TestE2E(t *testing.T) {
 			t.Fatalf("repeat before a decision: ref %s, want %s", again, ref)
 		}
 		e.upstreamCalls(0)
+		if n := notifications(t, ref); n != 1 {
+			t.Fatalf("%d notifications for %s, want 1", n, ref)
+		}
 	})
 
 	t.Run("Integer above 2^53", func(t *testing.T) {
@@ -424,32 +450,13 @@ func TestE2E(t *testing.T) {
 		e.upstreamCalls(1)
 	})
 
-	t.Run("Self-approval", func(t *testing.T) {
-		e := newEnv(t)
-		ref := e.held(e.call(e.session("agent-a"), "delete_thing", map[string]any{"id": unique()}))
-		if code := e.decide(ref, "approve", "agent-a"); code != http.StatusConflict {
-			t.Fatalf("self-approval: status %d, want 409", code)
-		}
-		// Still pending: another identity can approve it.
-		e.approve(ref)
-	})
-
-	t.Run("Decision with no token", func(t *testing.T) {
-		e := newEnv(t)
-		ref := e.held(e.call(e.session("agent-a"), "delete_thing", map[string]any{"id": unique()}))
-		if code := e.decide(ref, "approve", ""); code != http.StatusUnauthorized {
-			t.Fatalf("no token: status %d, want 401", code)
-		}
-		e.approve(ref)
-	})
-
 	t.Run("Replay after rejection", func(t *testing.T) {
 		e := newEnv(t)
 		args := map[string]any{"id": unique()}
 		s := e.session("agent-a")
 		ref := e.held(e.call(s, "delete_thing", args))
-		if code := e.decide(ref, "reject", "approver"); code != http.StatusOK {
-			t.Fatalf("reject: status %d", code)
+		if code, status := human.decide(t, ref, "reject", human.csrf); code != http.StatusOK || status != "rejected" {
+			t.Fatalf("reject: status %d, request %q", code, status)
 		}
 		if again := e.held(e.call(s, "delete_thing", args)); again == ref {
 			t.Fatal("replay after rejection returned the rejected reference")
@@ -472,27 +479,157 @@ func TestE2E(t *testing.T) {
 		e.upstreamCalls(0)
 	})
 
-	t.Run("Replay after expiry", func(t *testing.T) {
+	t.Run("Inbox lists the request", func(t *testing.T) {
+		e := newEnv(t)
+		ref := e.held(e.call(e.session("agent-a"), "delete_thing", map[string]any{"id": unique()}))
+		if code, page := human.get(t, "/"); code != http.StatusOK || !strings.Contains(page, ref) {
+			t.Fatalf("list: %d, has ref %v", code, strings.Contains(page, ref))
+		}
+		e.approve(ref)
+	})
+
+	t.Run("Decision with no session", func(t *testing.T) {
+		e := newEnv(t)
+		ref := e.held(e.call(e.session("agent-a"), "delete_thing", map[string]any{"id": unique()}))
+		b := newBrowser()
+		b.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		if code, _ := b.get(t, "/"); code != http.StatusSeeOther {
+			t.Fatalf("list with no session: status %d, want 303", code)
+		}
+		if code, _ := b.decide(t, ref, "approve", "x"); code != http.StatusForbidden {
+			t.Fatalf("no session: status %d, want 403", code)
+		}
+		if status := human.requestStatus(t, ref); status != "pending" {
+			t.Fatalf("request %q", status)
+		}
+	})
+
+	t.Run("Decision with no CSRF token", func(t *testing.T) {
+		e := newEnv(t)
+		ref := e.held(e.call(e.session("agent-a"), "delete_thing", map[string]any{"id": unique()}))
+		if code, _ := human.decide(t, ref, "approve", ""); code != http.StatusForbidden {
+			t.Fatalf("no CSRF token: status %d, want 403", code)
+		}
+		if status := human.requestStatus(t, ref); status != "pending" {
+			t.Fatalf("request %q", status)
+		}
+	})
+
+	t.Run("Decision with a wrong CSRF token", func(t *testing.T) {
+		e := newEnv(t)
+		ref := e.held(e.call(e.session("agent-a"), "delete_thing", map[string]any{"id": unique()}))
+		second, err := signIn("human@agent-gate.test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code, _ := human.decide(t, ref, "approve", second.csrf); code != http.StatusForbidden {
+			t.Fatalf("CSRF token of another session: status %d, want 403", code)
+		}
+		if status := human.requestStatus(t, ref); status != "pending" {
+			t.Fatalf("request %q", status)
+		}
+	})
+
+	t.Run("Approver not allowed by policy", func(t *testing.T) {
+		e := newEnv(t)
+		ref := e.held(e.call(e.session("agent-a"), "delete_thing", map[string]any{"id": secret + "-" + unique()}))
+		out, err := signIn("outsider@agent-gate.test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code, page := out.get(t, "/"); code != http.StatusOK || strings.Contains(page, ref) {
+			t.Fatalf("outsider list: %d, has ref %v", code, strings.Contains(page, ref))
+		}
+		if code, page := out.get(t, "/requests/"+ref); code != http.StatusNotFound || strings.Contains(page, secret) {
+			t.Fatalf("outsider request page: status %d, has an argument %v", code, strings.Contains(page, secret))
+		}
+		if code, _ := out.decide(t, ref, "approve", out.csrf); code != http.StatusForbidden {
+			t.Fatalf("outsider approval: status %d, want 403", code)
+		}
+		if status := human.requestStatus(t, ref); status != "pending" {
+			t.Fatalf("request %q", status)
+		}
+	})
+
+	t.Run("Requester cannot approve", func(t *testing.T) {
+		e := newEnv(t)
+		token, err := humanToken("human@agent-gate.test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := e.held(e.call(e.sessionWith("human", token), "delete_thing", map[string]any{"id": unique()}))
+		if code, page := human.get(t, "/"); code != http.StatusOK || strings.Contains(page, ref) {
+			t.Fatalf("own request in the list: %d %v", code, strings.Contains(page, ref))
+		}
+		if code, _ := human.decide(t, ref, "approve", human.csrf); code != http.StatusForbidden {
+			t.Fatalf("self-approval: status %d, want 403", code)
+		}
+		if status := human.requestStatus(t, ref); status != "pending" {
+			t.Fatalf("request %q", status)
+		}
+	})
+
+	t.Run("Test route is gone", func(t *testing.T) {
+		e := newEnv(t)
+		ref := e.held(e.call(e.session("agent-a"), "delete_thing", map[string]any{"id": unique()}))
+		resp, err := human.client.Post(inboxURL+"/test/requests/"+ref+"/approve", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("test route: status %d, want 404", resp.StatusCode)
+		}
+		if status := human.requestStatus(t, ref); status != "pending" {
+			t.Fatalf("request %q", status)
+		}
+	})
+
+	t.Run("Sign-out", func(t *testing.T) {
+		b, err := signIn("human@agent-gate.test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := b.client.PostForm(inboxURL+"/logout", url.Values{"csrf": {b.csrf}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _ := read(resp)
+		if resp.StatusCode != http.StatusOK || !strings.Contains(page, "Signed out") {
+			t.Fatalf("logout: %d %s", resp.StatusCode, page)
+		}
+		b.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		if code, _ := b.get(t, "/"); code != http.StatusSeeOther {
+			t.Fatalf("list after sign-out: status %d, want 303", code)
+		}
+	})
+
+	// One wait covers both expiry scenarios.
+	t.Run("Expiry", func(t *testing.T) {
 		e := newEnv(t)
 		id := unique()
 		e.heldThenApproved(id)
+		pending := e.held(e.call(e.session("agent-a"), "delete_thing", map[string]any{"id": unique()}))
 		time.Sleep(expiry + time.Second)
-		e.held(e.call(e.session("agent-a"), "delete_thing", map[string]any{"id": id}))
-		e.upstreamCalls(0)
+		t.Run("Replay after expiry", func(t *testing.T) {
+			e := newEnv(t)
+			e.held(e.call(e.session("agent-a"), "delete_thing", map[string]any{"id": id}))
+			e.upstreamCalls(0)
+		})
+		t.Run("Expired request refused", func(t *testing.T) {
+			if code, _ := human.decide(t, pending, "approve", human.csrf); code != http.StatusConflict {
+				t.Fatalf("approve after expiry: status %d, want 409", code)
+			}
+			if status := human.requestStatus(t, pending); status != "pending" {
+				t.Fatalf("request %q after a refused decision", status)
+			}
+		})
 	})
 
 	t.Run("Audit log", func(t *testing.T) {
 		e := newEnv(t)
-		dir := t.TempDir()
-		bin := filepath.Join(dir, "agent-gate-audit")
-		if out, err := exec.Command("go", "build", "-o", bin, "../cmd/agent-gate-audit").CombinedOutput(); err != nil {
-			t.Fatalf("build: %v: %s", err, out)
-		}
-		export := filepath.Join(dir, "export.json")
-		dsn := "postgres://postgres@127.0.0.1:" + pgPort + "/agent_gate?sslmode=disable"
-		if out, err := exec.Command(bin, "export", "--dsn", dsn, "--out", export).CombinedOutput(); err != nil {
-			t.Fatalf("export: %v: %s", err, out)
-		}
+		bin, dir := buildAudit(t)
+		export := exportAudit(t, bin, dir)
 		raw, err := os.ReadFile(export)
 		if err != nil {
 			t.Fatal(err)
@@ -552,6 +689,67 @@ func TestE2E(t *testing.T) {
 			}
 		}
 	})
+	// The Phase 1 exit test of the roadmap, in one test.
+	t.Run("Phase 1 exit", func(t *testing.T) {
+		e := newEnv(t)
+		s := e.session("agent-a")
+		e.passed(e.call(s, "echo", map[string]any{"message": "exit"}), "echo: exit")
+		e.denied(e.call(s, "delete_thing", map[string]any{"id": "prod"}), "delete_thing on prod is denied")
+		id := unique()
+		ref := e.held(e.call(s, "delete_thing", map[string]any{"id": id}))
+		if code, page := human.get(t, "/requests/"+ref); code != http.StatusOK || !strings.Contains(page, id) {
+			t.Fatalf("request page: %d, has the argument %v", code, strings.Contains(page, id))
+		}
+		e.approve(ref)
+		e.passed(e.call(e.session("agent-a"), "delete_thing", map[string]any{"id": id}), "deleted: "+id)
+		e.upstreamCalls(2)
+		bin, dir := buildAudit(t)
+		export := exportAudit(t, bin, dir)
+		if out, err := exec.Command(bin, "verify", export).CombinedOutput(); err != nil {
+			t.Fatalf("verify: %v: %s", err, out)
+		} else {
+			t.Logf("verify: %s", bytes.TrimSpace(out))
+		}
+	})
+}
+
+// buildAudit builds agent-gate-audit into a new directory.
+func buildAudit(t *testing.T) (bin, dir string) {
+	t.Helper()
+	dir = t.TempDir()
+	bin = filepath.Join(dir, "agent-gate-audit")
+	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/agent-gate-audit").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v: %s", err, out)
+	}
+	return bin, dir
+}
+
+// exportAudit exports the gate's audit log and returns the file path.
+func exportAudit(t *testing.T, bin, dir string) string {
+	t.Helper()
+	export := filepath.Join(dir, "export.json")
+	dsn := "postgres://postgres@127.0.0.1:" + pgPort + "/agent_gate?sslmode=disable"
+	if out, err := exec.Command(bin, "export", "--dsn", dsn, "--out", export).CombinedOutput(); err != nil {
+		t.Fatalf("export: %v: %s", err, out)
+	}
+	return export
+}
+
+// notifications counts the log lines of the gate that notify ref.
+func notifications(t *testing.T, ref string) int {
+	t.Helper()
+	out, err := exec.Command("kubectl", "-n", namespace, "logs", "deployment/agent-gate").CombinedOutput()
+	if err != nil {
+		t.Fatalf("kubectl logs: %v: %s", err, out)
+	}
+	n := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		// The notifier line, not the decision line whose reason holds the ref.
+		if strings.Contains(line, "approval required ref="+ref+" ") {
+			n++
+		}
+	}
+	return n
 }
 
 // checkFlow asserts that the request ref has, in order, the entries
@@ -568,7 +766,7 @@ func (e *env) checkFlow(entries []map[string]any, ref string) {
 			if en["event"] == "approval_used" && en["agent"] != dexSub("agent-a") {
 				e.Fatalf("approval_used agent %v, want %s", en["agent"], dexSub("agent-a"))
 			}
-			if en["event"] != "approved" && en["policy_version"] == nil {
+			if en["policy_version"] == nil {
 				e.Fatalf("no policy version in %v", en)
 			}
 			i++

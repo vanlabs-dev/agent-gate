@@ -1,0 +1,22 @@
+{{template "head" .R.Ref}}{{template "signout" .}}
+<p><a href="/">Pending requests</a></p>
+<h1>Request {{.R.Ref}}</h1>
+<dl>
+<dt>Status</dt><dd id="status">{{.R.Status}}</dd>
+<dt>Tenant</dt><dd>{{.R.Tenant}}</dd>
+<dt>Caller</dt><dd>{{.R.Agent}}</dd>
+<dt>Target</dt><dd>{{.R.Target}}</dd>
+<dt>Tool</dt><dd>{{.R.Tool}}</dd>
+<dt>Created</dt><dd>{{.Created}}</dd>
+<dt>Expires</dt><dd>{{.Expires}}</dd>
+<dt>Call digest</dt><dd><code>{{.R.CallDigest}}</code></dd>
+{{if .R.Approver}}<dt>Decided by</dt><dd>{{.R.Approver}}</dd>{{end}}
+</dl>
+<h2>Arguments</h2>
+<pre>{{.Arguments}}</pre>
+{{if .Forms}}<form method="post" action="/requests/{{.R.Ref}}/decision">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button type="submit" name="action" value="approve">Approve</button>
+<button type="submit" name="action" value="reject">Reject</button>
+</form>{{else if .Caller}}<p>You made this call, so you cannot decide it.</p>{{end}}
+{{template "foot"}}

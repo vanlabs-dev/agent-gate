@@ -73,7 +73,104 @@ func newGate(t *testing.T, s *Store) *approval.Gate {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &approval.Gate{Policy: p, Store: s}
+	return &approval.Gate{Policy: p, Approvers: p, Store: s}
+}
+
+// human is an approver that the kind approver policy allows.
+func human(id string) approval.Approver {
+	return approval.Approver{ID: id, Claims: map[string]any{"email": "human@agent-gate.test", "email_verified": true}}
+}
+
+func lastEntry(t *testing.T, s *Store) audit.Entry {
+	t.Helper()
+	x, err := s.Export(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x.Entries[len(x.Entries)-1].Entry
+}
+
+// TestApproverPolicy runs the requester rule and the approver policy inside
+// the decision transaction.
+func TestApproverPolicy(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, 5)
+	g := newGate(t, s)
+	var calls atomic.Int32
+	inner := g.Approvers
+	g.Approvers = approverFunc{inner, func() { calls.Add(1) }}
+	v, err := g.Check(ctx, call("agent-a", `{"id":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsider := approval.Approver{ID: "agent-a", Claims: map[string]any{"email": "outsider@agent-gate.test", "email_verified": true}}
+	if _, err := g.Decide(ctx, v.Ref, outsider, true); !errors.Is(err, approval.ErrSelfApproval) || calls.Load() != 0 {
+		t.Fatalf("self-approval: %v, policy calls %d", err, calls.Load())
+	}
+	outsider.ID = "u-out"
+	var na *approval.NotAllowedError
+	if _, err := g.Decide(ctx, v.Ref, outsider, true); !errors.As(err, &na) {
+		t.Fatalf("outsider: %v", err)
+	}
+	e := lastEntry(t, s)
+	if e.Event != audit.EventDecisionRefused || e.Reason == nil || *e.Reason != na.Reason || e.PolicyVersion == nil || *e.PolicyVersion != inner.Version() {
+		t.Fatalf("refused entry %+v", e)
+	}
+	if r, err := s.Get(ctx, v.Ref); err != nil || r.Status != approval.Pending {
+		t.Fatalf("after refusal: %+v %v", r, err)
+	}
+	if _, err := g.Decide(ctx, v.Ref, human("approver"), true); err != nil {
+		t.Fatal(err)
+	}
+	if e := lastEntry(t, s); e.Event != audit.EventApproved || e.PolicyVersion == nil || *e.PolicyVersion != inner.Version() {
+		t.Fatalf("approved entry %+v", e)
+	}
+}
+
+type approverFunc struct {
+	policy.Approver
+	called func()
+}
+
+func (a approverFunc) Authorize(ctx context.Context, in policy.ApproverInput) policy.ApproverDecision {
+	a.called()
+	return a.Approver.Authorize(ctx, in)
+}
+
+func TestPendingAndGet(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, 5)
+	g := newGate(t, s)
+	base := time.Now()
+	now := base
+	g.Now = func() time.Time { return now }
+	g.Expiry = time.Minute
+	var refs []string
+	for i, id := range []string{"a", "b", "c"} {
+		now = base.Add(time.Duration(i) * time.Second)
+		v, err := g.Check(ctx, call("agent-a", `{"id":"`+id+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, v.Ref)
+	}
+	if _, err := g.Decide(ctx, refs[1], human("approver"), true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := g.Pending(ctx)
+	if err != nil || len(got) != 2 || got[0].Ref != refs[0] || got[1].Ref != refs[2] {
+		t.Fatalf("pending %+v %v", got, err)
+	}
+	now = base.Add(61 * time.Second)
+	if got, _ := g.Pending(ctx); len(got) != 1 || got[0].Ref != refs[2] {
+		t.Fatalf("pending after expiry %+v", got)
+	}
+	if r, err := g.Get(ctx, refs[1]); err != nil || r.Status != approval.Approved || string(r.Arguments) != `{"id":"b"}` {
+		t.Fatalf("get %+v %v", r, err)
+	}
+	if _, err := g.Get(ctx, "apr_unknown"); !errors.Is(err, approval.ErrNotFound) {
+		t.Fatalf("get unknown: %v", err)
+	}
 }
 
 func call(agent, args string) approval.Call {
@@ -94,10 +191,10 @@ func TestFlow(t *testing.T) {
 	if err != nil || again.Ref != v.Ref {
 		t.Fatalf("repeat: %+v %v", again, err)
 	}
-	if _, err := g.Decide(ctx, v.Ref, "agent-a", true); !errors.Is(err, approval.ErrSelfApproval) {
+	if _, err := g.Decide(ctx, v.Ref, human("agent-a"), true); !errors.Is(err, approval.ErrSelfApproval) {
 		t.Fatalf("self-approval: %v", err)
 	}
-	r, err := g.Decide(ctx, v.Ref, "approver", true)
+	r, err := g.Decide(ctx, v.Ref, human("approver"), true)
 	if err != nil || r.Status != approval.Approved {
 		t.Fatalf("approve: %+v %v", r, err)
 	}
@@ -114,7 +211,7 @@ func TestFlow(t *testing.T) {
 	// Rejection, then a new reference.
 	c2 := call("agent-a", `{"id":"y"}`)
 	v2, _ := g.Check(ctx, c2)
-	if _, err := g.Decide(ctx, v2.Ref, "approver", false); err != nil {
+	if _, err := g.Decide(ctx, v2.Ref, human("approver"), false); err != nil {
 		t.Fatal(err)
 	}
 	if v3, _ := g.Check(ctx, c2); v3.Ref == v2.Ref || v3.Ref == "" {
@@ -126,7 +223,7 @@ func TestFlow(t *testing.T) {
 	c3 := call("agent-a", `{"id":"z"}`)
 	v4, _ := g.Check(ctx, c3)
 	g.Now = func() time.Time { return time.Now().Add(2 * time.Second) }
-	if _, err := g.Decide(ctx, v4.Ref, "approver", true); !errors.Is(err, approval.ErrExpired) {
+	if _, err := g.Decide(ctx, v4.Ref, human("approver"), true); !errors.Is(err, approval.ErrExpired) {
 		t.Fatalf("approval after expiry: %v", err)
 	}
 
@@ -154,7 +251,7 @@ func TestConcurrentReplays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.Decide(ctx, v.Ref, "approver", true); err != nil {
+	if _, err := g.Decide(ctx, v.Ref, human("approver"), true); err != nil {
 		t.Fatal(err)
 	}
 	var passed, failed atomic.Int32

@@ -122,3 +122,61 @@ func TestConfigMapDirectory(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+const approverPolicy = `package agentgate
+
+approver := {"allow": true, "reason": "listed"} if input.approver.claims.email == "human@x"
+
+approver := {"allow": false, "reason": concat("", ["no for ", input.request.tool])} if input.approver.claims.email == "out@x"
+
+approver := "a string" if input.approver.claims.email == "string@x"
+
+approver := {"reason": "no allow"} if input.approver.claims.email == "noallow@x"
+`
+
+func TestApprover(t *testing.T) {
+	o := load(t, map[string]string{"p.rego": testPolicy, "a.rego": approverPolicy})
+	ctx := context.Background()
+	for _, tc := range []struct {
+		email  string
+		allow  bool
+		reason string
+	}{
+		{"human@x", true, "listed"},
+		{"out@x", false, "no for delete_thing"},
+		{"none@x", false, "approver policy defines no decision"},
+		{"string@x", false, "approver policy decision is not an object"},
+		{"noallow@x", false, "approver policy decision has no boolean allow"},
+	} {
+		got := o.Authorize(ctx, ApproverInput{
+			Approver: ApproverIdentity{ID: "u1", Claims: map[string]any{"email": tc.email}},
+			Request:  ApproverRequest{Ref: "apr_x", Tool: "delete_thing"},
+		})
+		if got.Allow != tc.allow || got.Reason != tc.reason {
+			t.Errorf("%s: got %+v, want %v %q", tc.email, got, tc.allow, tc.reason)
+		}
+	}
+}
+
+func TestNoApproverRule(t *testing.T) {
+	o := load(t, map[string]string{"p.rego": testPolicy})
+	got := o.Authorize(context.Background(), ApproverInput{Approver: ApproverIdentity{ID: "u1"}})
+	if got.Allow || got.Reason != "approver policy defines no decision" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// The approver query is prepared from the same files, so the version is the
+// one digest over the files.
+func TestApproverVersion(t *testing.T) {
+	a := load(t, map[string]string{"p.rego": testPolicy, "a.rego": approverPolicy})
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"p.rego": testPolicy, "a.rego": approverPolicy})
+	files, err := readDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Version() != version(files) {
+		t.Fatalf("version %s, want %s", a.Version(), version(files))
+	}
+}

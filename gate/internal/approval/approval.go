@@ -60,6 +60,16 @@ var (
 	ErrNoApprover   = errors.New("no approver identity")
 )
 
+// NotAllowedError is a decision that the approver policy refuses. Its text is
+// the policy reason, which the audit entry records.
+type NotAllowedError struct{ Reason string }
+
+func (e *NotAllowedError) Error() string { return e.Reason }
+
+// Approver is the identity that decides a request: the caller claim value of
+// the inbox sign-in and its ID token claims.
+type Approver = policy.ApproverIdentity
+
 // CheckDecision returns the reason a decision on req by approver at now is
 // refused, or nil. Each Store calls it inside its transaction.
 func CheckDecision(req *Request, approver string, now time.Time) error {
@@ -87,10 +97,16 @@ type Store interface {
 	// finds a pending unexpired request with the digest, or inserts req,
 	// appends required(r), and returns (r, false).
 	UseOrRequest(ctx context.Context, req Request, now time.Time, used, required func(Request) audit.Entry) (Request, bool, error)
-	// Decide approves or rejects the request ref after CheckDecision. It
-	// appends decided(r, nil) on success, or decided(r, err) on a refusal and
-	// returns err. r is nil for an unknown ref.
-	Decide(ctx context.Context, ref, approver string, approve bool, now time.Time, decided func(r *Request, err error) audit.Entry) (Request, error)
+	// Decide approves or rejects the request ref after CheckDecision and then
+	// authorize, both in the transaction. It appends decided(r, nil) on
+	// success, or decided(r, err) on a refusal and returns err. r is nil for an
+	// unknown ref.
+	Decide(ctx context.Context, ref, approver string, approve bool, now time.Time, authorize func(Request) error, decided func(r *Request, err error) audit.Entry) (Request, error)
+	// Pending returns the pending requests that have not expired at now, in
+	// creation order.
+	Pending(ctx context.Context, now time.Time) ([]Request, error)
+	// Get returns the request ref, or ErrNotFound.
+	Get(ctx context.Context, ref string) (Request, error)
 }
 
 // Call is one tool call as the gate sees it.
@@ -116,7 +132,11 @@ type Verdict struct {
 // Gate is the decision core.
 type Gate struct {
 	Policy policy.Decider
-	Store  Store
+	// Approvers authorizes each decision. Nil refuses every decision.
+	Approvers policy.Approver
+	Store     Store
+	// Notifier hears of each new pending request. Nil notifies nobody.
+	Notifier Notifier
 	// Expiry defaults to DefaultExpiry.
 	Expiry time.Duration
 	// Now defaults to time.Now.
@@ -224,6 +244,9 @@ func (g *Gate) Check(ctx context.Context, c Call) (Verdict, error) {
 	if used {
 		return Verdict{Pass: true, Reason: d.Reason, Ref: r.Ref}, nil
 	}
+	if r.Ref == ref {
+		g.notify(ctx, r)
+	}
 	return Verdict{Reason: ApprovalRequiredPrefix + r.Ref, Ref: r.Ref}, nil
 }
 
@@ -241,17 +264,51 @@ func (g *Gate) Result(ctx context.Context, c Call, result []byte) error {
 	})
 }
 
-// Decide approves or rejects a request. A refusal is recorded and returned.
-func (g *Gate) Decide(ctx context.Context, ref, approver string, approve bool) (Request, error) {
-	if approver == "" {
+// Authorize returns nil when the approver policy allows a to decide r, or a
+// *NotAllowedError. It does not check the requester rule.
+func (g *Gate) Authorize(ctx context.Context, a Approver, r Request) error {
+	if g.Approvers == nil {
+		return &NotAllowedError{Reason: "no approver policy"}
+	}
+	var args any
+	if len(r.Arguments) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(r.Arguments))
+		dec.UseNumber()
+		if err := dec.Decode(&args); err != nil {
+			return &NotAllowedError{Reason: "stored arguments: " + err.Error()}
+		}
+	}
+	d := g.Approvers.Authorize(ctx, policy.ApproverInput{
+		Approver: a,
+		Request: policy.ApproverRequest{
+			Ref: r.Ref, Tenant: r.Tenant, Agent: r.Agent, Target: r.Target, Tool: r.Tool, Arguments: args,
+		},
+	})
+	if !d.Allow {
+		return &NotAllowedError{Reason: d.Reason}
+	}
+	return nil
+}
+
+// Decide approves or rejects a request. The requester rule runs first, then
+// the approver policy, both inside the store transaction. A refusal is
+// recorded and returned.
+func (g *Gate) Decide(ctx context.Context, ref string, a Approver, approve bool) (Request, error) {
+	if a.ID == "" {
 		return Request{}, ErrNoApprover
 	}
 	now := g.now()
-	return g.Store.Decide(ctx, ref, approver, approve, now, func(r *Request, err error) audit.Entry {
+	version := ""
+	if g.Approvers != nil {
+		version = g.Approvers.Version()
+	}
+	authorize := func(r Request) error { return g.Authorize(ctx, a, r) }
+	return g.Store.Decide(ctx, ref, a.ID, approve, now, authorize, func(r *Request, err error) audit.Entry {
 		e := audit.Entry{
-			Time:        audit.FormatTime(now),
-			ApprovalRef: audit.Str(ref),
-			Approver:    audit.Str(approver),
+			Time:          audit.FormatTime(now),
+			ApprovalRef:   audit.Str(ref),
+			Approver:      audit.Str(a.ID),
+			PolicyVersion: audit.Str(version),
 		}
 		if r != nil {
 			e.Tenant, e.Agent, e.Target, e.Tool = audit.Str(r.Tenant), audit.Str(r.Agent), audit.Str(r.Target), audit.Str(r.Tool)
@@ -269,6 +326,16 @@ func (g *Gate) Decide(ctx context.Context, ref, approver string, approve bool) (
 		}
 		return e
 	})
+}
+
+// Pending returns the pending, unexpired requests in creation order.
+func (g *Gate) Pending(ctx context.Context) ([]Request, error) {
+	return g.Store.Pending(ctx, g.now())
+}
+
+// Get returns the request ref, or ErrNotFound.
+func (g *Gate) Get(ctx context.Context, ref string) (Request, error) {
+	return g.Store.Get(ctx, ref)
 }
 
 var refEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)

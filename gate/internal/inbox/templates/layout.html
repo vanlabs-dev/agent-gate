@@ -1,0 +1,13 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.}} - agent-gate</title>
+</head>
+<body>
+{{end}}
+{{define "signout"}}<form method="post" action="/logout"><p>Signed in as {{.Approver}}. <input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></p></form>{{end}}
+{{define "foot"}}</body>
+</html>
+{{end}}
