@@ -29,7 +29,11 @@ The inbox SHALL sign a human in with the OIDC authorization code flow and PKCE (
 - **THEN** the inbox returns 400 and sets no session
 
 ### Requirement: Sessions are server-side
-The inbox SHALL keep each session in the gate's database and SHALL put only a random session id in the cookie. The cookie SHALL be `HttpOnly`, `Secure`, `SameSite=Strict` and `Path=/`. A session SHALL end at a fixed time after sign-in, 8 hours by default, or when the human signs out. The inbox SHALL issue a new session id at sign-in.
+The inbox SHALL keep each session in the gate's database and SHALL put only a random session id in the cookie. The cookie SHALL be `HttpOnly`, `Secure`, `SameSite=Lax` and `Path=/`, with no `Domain`. `Lax` lets the browser send the cookie on the cross-site return from the issuer; the CSRF token protects each POST. A session SHALL end at a fixed time after sign-in, 8 hours by default, or when the human signs out. The inbox SHALL issue a new session id at sign-in.
+
+#### Scenario: Cookie attributes
+- **WHEN** the inbox sets a session cookie
+- **THEN** the cookie has `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/` and no `Domain`
 
 #### Scenario: Restart
 - **WHEN** the gate restarts while a session is valid
@@ -70,11 +74,15 @@ The pending list SHALL show each pending, unexpired request that the signed-in a
 - **THEN** the list does not show the request
 
 ### Requirement: A request page shows the full call
-A request page SHALL show the reference, tenant, caller, target, tool, status, creation and expiry times, the call digest, and the full canonical arguments as indented JSON. It SHALL NOT truncate the arguments. It SHALL show the approve and reject forms only while the request is pending and unexpired.
+A request page SHALL need a session and an allow from the approver policy for the signed-in approver. A viewer that the policy does not allow SHALL get 404, the same as for an unknown reference. The caller of the request SHALL see the page with no forms. A request page SHALL show the reference, tenant, caller, target, tool, status, creation and expiry times, the call digest, and the full canonical arguments as indented JSON. It SHALL NOT truncate the arguments. It SHALL show the approve and reject forms only while the request is pending and unexpired.
 
 #### Scenario: Pending request
 - **WHEN** an allowed approver opens the page of a pending request
 - **THEN** the page shows every argument and the approve and reject forms
+
+#### Scenario: Viewer not allowed by policy
+- **WHEN** a signed-in approver that the policy does not allow opens the page of a pending request
+- **THEN** the inbox returns 404 and shows no argument
 
 #### Scenario: Unknown reference
 - **WHEN** a client with a session opens the page of an unknown reference
