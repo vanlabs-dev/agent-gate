@@ -36,4 +36,4 @@ Work on the branch `approval-inbox`. Run `make check` before each push.
 ## 7. Docs and release
 
 - [x] 7.1 Update `docs/architecture/options.md` (inbox, approver policy, notifier), `docs/roadmap.md` (Phase 1 done), and `AGENTS.md` if a command changed. Verify: `/lock-in` reports no drift
-- [ ] 7.2 After archive and merge, tag `v0.1.0` on the merge commit and push the tag. Verify: `git ls-remote --tags origin v0.1.0` shows the tag
+- [x] 7.2 After archive and merge, tag `v0.1.0` on the merge commit and push the tag. Verify: `git ls-remote --tags origin v0.1.0` shows the tag

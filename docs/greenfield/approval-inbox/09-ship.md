@@ -1,7 +1,7 @@
 # Ship: approval-inbox
 
 - Date: 2026-11-30
-- Pull request: #16. Every check passed on 2026-11-30. Merge and the tag `v0.1.0` are open (task 7.2).
+- Merged: PR #16, `377e2b7` on `main`, tagged `v0.1.0` on 2026-11-30.
 - Verify: PASS, in [08-verify.md](08-verify.md). `make e2e-gate` exited 0 on a fresh `kind` cluster.
 
 ## What shipped
@@ -20,10 +20,6 @@
 | Archived change | `openspec/changes/archive/2026-11-30-approval-inbox/` |
 | Code and manifests | `gate/` |
 | Risk check of task 1.1 | Passed on a scratch `kind` cluster, since deleted. The checks are in task 1.1 of the archived `tasks.md` |
-
-## Open tasks
-
-- 7.2: after merge, tag `v0.1.0` on the merge commit and push the tag.
 
 ## Follow-ups
 
