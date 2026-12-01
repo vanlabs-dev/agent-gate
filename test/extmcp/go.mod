@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/agentgateway/agentgateway/api v0.0.0-20261027162624-26f5aebe99a3
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
 )
