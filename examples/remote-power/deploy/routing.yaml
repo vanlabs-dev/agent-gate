@@ -78,6 +78,7 @@ spec:
               failureMode: FailClosed
               metadata:
                 sub: jwt.sub
+                azp: jwt.azp
               allowedRequestHeaders:
                 - mcp-protocol-version
             methods:

@@ -39,8 +39,13 @@ type Request struct {
 	CallDigest string
 	Tenant     string
 	Agent      string
-	Target     string
-	Tool       string
+	// AgentName is the caller's display name, or "". It is a label only:
+	// the approval binds to Agent through the call digest.
+	AgentName string
+	Target    string
+	Tool      string
+	// Reason is the policy's reason for asking for approval.
+	Reason string
 	// Arguments is the canonical JSON of the arguments.
 	Arguments []byte
 	Status    Status
@@ -113,8 +118,10 @@ type Store interface {
 type Call struct {
 	Tenant string
 	Agent  string
-	Target string
-	Tool   string
+	// AgentName is the caller's display name, or "".
+	AgentName string
+	Target    string
+	Tool      string
 	// Arguments is the raw JSON arguments, empty when absent.
 	Arguments json.RawMessage
 	// Claims holds the identity metadata keys that the gateway forwards.
@@ -235,8 +242,8 @@ func (g *Gate) Check(ctx context.Context, c Call) (Verdict, error) {
 	}
 	r, used, err := g.Store.UseOrRequest(ctx, Request{
 		Ref: ref, CallDigest: digest,
-		Tenant: c.Tenant, Agent: c.Agent, Target: c.Target, Tool: c.Tool,
-		Arguments: args, Status: Pending, CreatedAt: now, ExpiresAt: now.Add(g.expiry()),
+		Tenant: c.Tenant, Agent: c.Agent, AgentName: c.AgentName, Target: c.Target, Tool: c.Tool,
+		Reason: d.Reason, Arguments: args, Status: Pending, CreatedAt: now, ExpiresAt: now.Add(g.expiry()),
 	}, now, withRef(audit.EventApprovalUsed), withRef(audit.EventApprovalRequired))
 	if err != nil {
 		return Verdict{}, err

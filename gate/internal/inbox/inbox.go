@@ -13,9 +13,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"log/slog"
 	"net/http"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/vanlabs-dev/agent-gate/gate/internal/approval"
@@ -40,12 +43,22 @@ var templateFS embed.FS
 //go:embed style.css
 var style string
 
+// staticFS holds the fonts of the stylesheet, served from /static/.
+//
+//go:embed static/*.woff2
+var staticFS embed.FS
+
 var templates = template.Must(template.New("").
-	Funcs(template.FuncMap{"style": func() template.CSS { return template.CSS(style) }}).
+	Funcs(template.FuncMap{
+		"style": func() template.CSS { return template.CSS(style) },
+		"page": func(title string, refresh int) map[string]any {
+			return map[string]any{"Title": title, "Refresh": refresh}
+		},
+	}).
 	ParseFS(templateFS, "templates/*.html"))
 
 // csp is the Content-Security-Policy of every response.
-var csp = "default-src 'none'; style-src '" + styleHash(style) + "'; form-action 'self'; frame-ancestors 'none'"
+var csp = "default-src 'none'; style-src '" + styleHash(style) + "'; font-src 'self'; form-action 'self'; frame-ancestors 'none'"
 
 func styleHash(css string) string {
 	sum := sha256.Sum256([]byte(css))
@@ -95,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /login", s.login)
 	mux.HandleFunc("GET /callback", s.callback)
 	mux.HandleFunc("POST /logout", s.form(s.logout))
+	mux.HandleFunc("GET /static/{file}", fonts)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	return headers(mux)
 }
@@ -109,6 +123,19 @@ func headers(next http.Handler) http.Handler {
 		h.Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// fonts serves the embedded fonts. They are public and never change within a
+// build, so they may be cached, unlike the pages.
+func fonts(w http.ResponseWriter, r *http.Request) {
+	b, err := staticFS.ReadFile("static/" + r.PathValue("file"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "font/woff2")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(b)
 }
 
 // session returns the signed-in session of the request, or ErrNoSession.
@@ -186,7 +213,123 @@ func (s *Server) mayDecide(ctx context.Context, a approval.Approver, r approval.
 
 type listItem struct {
 	Ref, Tool, Target, Agent string
-	Created, Expires         string
+	// Summary is the arguments on one line.
+	Summary        string
+	Asked, Expires string
+}
+
+// agentName is the label of the caller: its display name, else its id.
+func agentName(r approval.Request) string {
+	if r.AgentName != "" {
+		return r.AgentName
+	}
+	return r.Agent
+}
+
+type arg struct{ Key, Value string }
+
+// args returns the top-level arguments in key order, each value as compact
+// JSON, with a string shown without its quotes. Arguments that are not an
+// object return nil; the page still shows the canonical JSON.
+func args(canonical []byte) []arg {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(canonical, &m) != nil {
+		return nil
+	}
+	out := make([]arg, 0, len(m))
+	for k, v := range m {
+		var s string
+		if json.Unmarshal(v, &s) == nil {
+			out = append(out, arg{k, s})
+			continue
+		}
+		var b bytes.Buffer
+		if json.Compact(&b, v) != nil {
+			b.Reset()
+			b.Write(v)
+		}
+		out = append(out, arg{k, b.String()})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+func summary(a []arg) string {
+	parts := make([]string, len(a))
+	for i, x := range a {
+		parts[i] = x.Key + " " + x.Value
+	}
+	return strings.Join(parts, " · ")
+}
+
+// ago and until say a time relative to now in words.
+func ago(now, t time.Time) string {
+	d := now.Sub(t)
+	if d < time.Minute {
+		return "just now"
+	}
+	return words(d) + " ago"
+}
+
+func until(now, t time.Time) string {
+	d := t.Sub(now)
+	if d <= 0 {
+		return "now"
+	}
+	if d < time.Minute {
+		return "in under a minute"
+	}
+	return "in " + words(d)
+}
+
+func words(d time.Duration) string {
+	if d < time.Hour {
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	}
+	return fmt.Sprintf("%d h %d min", int(d.Hours()), int(d.Minutes())%60)
+}
+
+// step is one line of a request's history.
+type step struct {
+	What, Who, When string
+	// Done is false for a step that has not happened yet.
+	Done bool
+}
+
+// history returns what happened to a decided or expired request, in order.
+func history(r approval.Request, agent, decidedBy string, now time.Time) []step {
+	out := []step{{"Asked", agent, ago(now, r.CreatedAt), true}}
+	switch r.Status {
+	case approval.Approved, approval.Used:
+		out = append(out, step{"Approved", decidedBy, ago(now, r.DecidedAt), true})
+		if r.Status == approval.Used {
+			out = append(out, step{"Used", agent + " ran the call once", ago(now, r.UsedAt), true})
+		} else {
+			out = append(out, step{"Not used yet", "the agent runs it on its next retry", "", false})
+		}
+	case approval.Rejected:
+		out = append(out, step{"Rejected", decidedBy, ago(now, r.DecidedAt), true})
+	case approval.Pending:
+		out = append(out, step{"Expired", "nobody decided in time", ago(now, r.ExpiresAt), true})
+	}
+	return out
+}
+
+// status returns the class and the label of a request's state at now.
+func status(r approval.Request, now time.Time) (string, string) {
+	switch {
+	case r.Status == approval.Pending && !now.Before(r.ExpiresAt):
+		return "expired", "Expired"
+	case r.Status == approval.Pending:
+		return "pending", "Waiting for a decision"
+	case r.Status == approval.Approved:
+		return "approved", "Approved"
+	case r.Status == approval.Used:
+		return "used", "Approved and used"
+	case r.Status == approval.Rejected:
+		return "rejected", "Rejected"
+	}
+	return "", string(r.Status)
 }
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request, sess Session) {
@@ -196,16 +339,20 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, sess Session) {
 		return
 	}
 	a := approverOf(sess)
+	now := s.now()
 	items := []listItem{}
 	for _, p := range pending {
 		if s.mayDecide(r.Context(), a, p) {
-			items = append(items, listItem{p.Ref, p.Tool, p.Target, p.Agent, stamp(p.CreatedAt), stamp(p.ExpiresAt)})
+			items = append(items, listItem{
+				Ref: p.Ref, Tool: p.Tool, Target: p.Target, Agent: agentName(p),
+				Summary: summary(args(p.Arguments)), Asked: ago(now, p.CreatedAt), Expires: until(now, p.ExpiresAt),
+			})
 		}
 	}
 	s.render(w, http.StatusOK, "list.html", map[string]any{"Approver": shown(sess), "CSRF": sess.CSRF, "Items": items})
 }
 
-func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+func stamp(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") }
 
 func (s *Server) request(w http.ResponseWriter, r *http.Request, sess Session) {
 	req, err := s.Gate.Get(r.Context(), r.PathValue("ref"))
@@ -224,16 +371,25 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, sess Session) {
 		s.fail(w, r, http.StatusNotFound, "unknown request", nil)
 		return
 	}
-	var args bytes.Buffer
-	if err := json.Indent(&args, req.Arguments, "", "  "); err != nil {
-		args.Reset()
-		args.Write(req.Arguments)
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, req.Arguments, "", "  "); err != nil {
+		indented.Reset()
+		indented.Write(req.Arguments)
 	}
-	open := req.Status == approval.Pending && s.now().Before(req.ExpiresAt)
+	now := s.now()
+	open := req.Status == approval.Pending && now.Before(req.ExpiresAt)
+	class, text := status(req, now)
+	decidedBy := req.Approver
+	if decidedBy != "" && decidedBy == sess.Approver {
+		decidedBy = shown(sess) + " (you)"
+	}
 	s.render(w, http.StatusOK, "request.html", map[string]any{
-		"Approver": shown(sess), "CSRF": sess.CSRF, "R": req, "Arguments": args.String(),
-		"Created": stamp(req.CreatedAt), "Expires": stamp(req.ExpiresAt),
-		"Forms": open && !caller, "Caller": caller,
+		"Approver": shown(sess), "CSRF": sess.CSRF, "R": req, "Arguments": indented.String(),
+		"Agent": agentName(req), "Args": args(req.Arguments),
+		"StatusClass": class, "StatusText": text,
+		"Created": stamp(req.CreatedAt), "Expires": stamp(req.ExpiresAt), "ExpiresIn": until(now, req.ExpiresAt),
+		"History": history(req, agentName(req), decidedBy, now),
+		"Forms":   open && !caller, "Caller": caller,
 	})
 }
 

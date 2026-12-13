@@ -38,6 +38,7 @@ type config struct {
 	PolicyDir       string
 	DSN             string
 	CallerClaim     string
+	AgentNameClaim  string
 	TenantClaim     string
 	Tenant          string
 	Expiry          time.Duration
@@ -71,6 +72,7 @@ func parse(args []string, stderr io.Writer) (config, error) {
 	fs.StringVar(&c.PolicyDir, "policy-dir", env("AGENT_GATE_POLICY_DIR", "/etc/agent-gate/policy"), "directory of .rego files (AGENT_GATE_POLICY_DIR)")
 	fs.StringVar(&c.DSN, "dsn", env("AGENT_GATE_DSN", ""), "Postgres connection string (AGENT_GATE_DSN)")
 	fs.StringVar(&c.CallerClaim, "caller-claim", env("AGENT_GATE_CALLER_CLAIM", identity.DefaultCallerClaim), "metadata key of the caller and ID token claim of the approver (AGENT_GATE_CALLER_CLAIM)")
+	fs.StringVar(&c.AgentNameClaim, "agent-name-claim", env("AGENT_GATE_AGENT_NAME_CLAIM", ""), "metadata key of the caller's display name in the inbox, for example azp; empty shows the caller id (AGENT_GATE_AGENT_NAME_CLAIM)")
 	fs.StringVar(&c.TenantClaim, "tenant-claim", env("AGENT_GATE_TENANT_CLAIM", ""), "metadata key of the tenant; empty uses -tenant (AGENT_GATE_TENANT_CLAIM)")
 	fs.StringVar(&c.Tenant, "tenant", env("AGENT_GATE_TENANT", identity.DefaultTenant), "fixed tenant when no tenant claim is set (AGENT_GATE_TENANT)")
 	expiry := fs.String("expiry", env("AGENT_GATE_EXPIRY", approval.DefaultExpiry.String()), "approval expiry (AGENT_GATE_EXPIRY)")
@@ -139,7 +141,7 @@ func run(args []string) error {
 		return err
 	}
 	defer store.Close()
-	claims := identity.Claims{Caller: cfg.CallerClaim, Tenant: cfg.TenantClaim, StaticTenant: cfg.Tenant}
+	claims := identity.Claims{Caller: cfg.CallerClaim, Name: cfg.AgentNameClaim, Tenant: cfg.TenantClaim, StaticTenant: cfg.Tenant}
 	auth, err := inbox.NewOIDC(ctx, inbox.OIDCConfig{
 		Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,
 		RedirectURL: cfg.InboxURL + "/callback", CallerClaim: claims.CallerKey(),

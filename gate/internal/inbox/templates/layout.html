@@ -3,12 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.}} - agent-gate</title>
+{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">
+{{end}}<title>{{.Title}} - agent-gate</title>
 <style>{{style}}</style>
 </head>
 <body>
 {{end}}
-{{define "signout"}}<form method="post" action="/logout"><p>Signed in as {{.Approver}}. <input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></p></form>{{end}}
+{{define "bar"}}<header class="bar">
+<a class="brand" href="/"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="3" height="14" rx="1" fill="#141414"/><rect x="15" y="3" width="3" height="14" rx="1" fill="#141414"/><rect x="5" y="7" width="10" height="2.5" fill="#1d5fbf"/></svg>agent-gate</a>
+<span class="scope">Approval inbox</span>
+{{if .}}<div class="who"><span>Signed in as {{.Approver}}.</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn link" type="submit">Sign out</button></form></div>{{end}}
+</header>
+{{end}}
 {{define "foot"}}</body>
 </html>
 {{end}}

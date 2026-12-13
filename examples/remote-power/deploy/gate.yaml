@@ -41,6 +41,8 @@ spec:
               value: "5"
             - name: AGENT_GATE_INBOX_URL
               value: http://localhost:8081
+            - name: AGENT_GATE_AGENT_NAME_CLAIM
+              value: azp
             - name: AGENT_GATE_OIDC_ISSUER
               value: http://dex.localhost:5556/dex
             - name: AGENT_GATE_OIDC_CLIENT_ID
@@ -99,6 +101,10 @@ spec:
         - name: remote-power
           image: agent-gate/remote-power:dev
           imagePullPolicy: Never
+          env:
+            # The status page links here. The approver opens it in the same browser.
+            - name: REMOTE_POWER_INBOX_URL
+              value: http://localhost:8081
           ports:
             - containerPort: 8080
           readinessProbe:

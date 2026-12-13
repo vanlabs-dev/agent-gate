@@ -1,22 +1,49 @@
-{{template "head" .R.Ref}}{{template "signout" .}}
-<p><a href="/">Pending requests</a></p>
-<h1>Request {{.R.Ref}}</h1>
-<dl>
-<dt>Status</dt><dd id="status">{{.R.Status}}</dd>
-<dt>Tenant</dt><dd>{{.R.Tenant}}</dd>
-<dt>Caller</dt><dd>{{.R.Agent}}</dd>
-<dt>Target</dt><dd>{{.R.Target}}</dd>
-<dt>Tool</dt><dd>{{.R.Tool}}</dd>
-<dt>Created</dt><dd>{{.Created}}</dd>
-<dt>Expires</dt><dd>{{.Expires}}</dd>
-<dt>Call digest</dt><dd><code>{{.R.CallDigest}}</code></dd>
-{{if .R.Approver}}<dt>Decided by</dt><dd>{{.R.Approver}}</dd>{{end}}
-</dl>
-<h2>Arguments</h2>
-<pre>{{.Arguments}}</pre>
-{{if .Forms}}<form method="post" action="/requests/{{.R.Ref}}/decision">
+{{template "head" (page .R.Ref 0)}}{{template "bar" .}}
+<main>
+<a class="back" href="/"><span aria-hidden="true">&larr;</span> Pending requests</a>
+<div class="head"><div>
+<h1>{{.Agent}} wants to call {{.R.Tool}}</h1>
+<p class="sub">{{if .R.Reason}}Policy: {{.R.Reason}}.{{else}}Policy holds this call for a person.{{end}}</p>
+</div><span class="pill {{.StatusClass}}" id="status" data-status="{{.R.Status}}">{{.StatusText}}</span></div>
+<div class="grid">
+<section class="panel call">
+<header><h2>The exact call</h2><p>on {{.R.Target}}</p></header>
+<dl class="kv">
+<div><dt>Tool</dt><dd class="mono">{{.R.Tool}}</dd></div>
+{{range .Args}}<div class="arg"><dt>{{.Key}}</dt><dd>{{.Value}}</dd></div>
+{{end}}</dl>
+<p class="note">An approval covers this call only. If the agent changes any argument, it needs a new approval.</p>
+<details><summary>Canonical arguments</summary><pre>{{.Arguments}}</pre></details>
+</section>
+<section class="panel decide">
+{{if .Forms}}<h2>Decision</h2>
+<p>The agent retries every few seconds and continues as soon as you decide.</p>
+<form method="post" action="/requests/{{.R.Ref}}/decision">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<button type="submit" name="action" value="approve">Approve</button>
-<button type="submit" name="action" value="reject">Reject</button>
-</form>{{else if .Caller}}<p>You made this call, so you cannot decide it.</p>{{end}}
+<button class="btn primary block" type="submit" name="action" value="approve">Approve</button>
+<button class="btn block" type="submit" name="action" value="reject">Reject</button>
+</form>
+<p class="foot num">Expires <b>{{.ExpiresIn}}</b>, at {{.Expires}}.</p>
+{{else if .Caller}}<h2>Decision</h2>
+<p class="verdict">You made this call, so you cannot decide it.</p>
+{{else}}<h2>History</h2>
+<ol class="steps">
+{{range .History}}<li{{if not .Done}} class="todo"{{end}}><b>{{.What}}</b><span>{{.Who}}</span>{{if .When}}<time class="num">{{.When}}</time>{{end}}</li>
+{{end}}</ol>
+{{end}}</section>
+</div>
+<section class="panel record">
+<header><h2>Record</h2></header>
+<dl class="facts num">
+<div><dt>Reference</dt><dd class="mono">{{.R.Ref}}</dd></div>
+<div><dt>Created</dt><dd>{{.Created}}</dd></div>
+<div><dt>Expires</dt><dd>{{.Expires}}</dd></div>
+<div><dt>Caller id</dt><dd class="mono">{{.R.Agent}}</dd></div>
+<div><dt>Tenant</dt><dd>{{.R.Tenant}}</dd></div>
+<div><dt>Target</dt><dd>{{.R.Target}}</dd></div>
+{{if .R.Approver}}<div class="wide"><dt>Approver id</dt><dd class="mono">{{.R.Approver}}</dd></div>{{end}}
+<div class="wide"><dt>Call digest</dt><dd class="mono">{{.R.CallDigest}}</dd></div>
+</dl>
+</section>
+</main>
 {{template "foot"}}

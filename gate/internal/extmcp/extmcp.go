@@ -60,10 +60,11 @@ func (s *Server) call(services []string, claims map[string]any) (approval.Call, 
 		return approval.Call{}, "the call must name exactly one target"
 	}
 	return approval.Call{
-		Tenant: s.Claims.TenantOf(claims),
-		Agent:  s.Claims.CallerOf(claims),
-		Target: services[0],
-		Claims: claims,
+		Tenant:    s.Claims.TenantOf(claims),
+		Agent:     s.Claims.CallerOf(claims),
+		AgentName: s.Claims.NameOf(claims),
+		Target:    services[0],
+		Claims:    claims,
 	}, ""
 }
 

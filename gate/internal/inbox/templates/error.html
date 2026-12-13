@@ -1,5 +1,9 @@
-{{template "head" .Text}}
+{{template "head" (page .Text 0)}}{{template "bar"}}
+<main>
+<section class="panel msg">
 <h1>{{.Status}} {{.Text}}</h1>
 <p id="reason">{{.Reason}}</p>
-<p><a href="/">Pending requests</a></p>
+<a class="btn" href="/">Pending requests</a>
+</section>
+</main>
 {{template "foot"}}

@@ -92,7 +92,7 @@ func newBrowser() *browser {
 var (
 	formAction = regexp.MustCompile(`<form[^>]*action="([^"]+)"`)
 	csrfField  = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
-	statusDD   = regexp.MustCompile(`<dd id="status">(\w+)</dd>`)
+	statusDD   = regexp.MustCompile(`id="status" data-status="(\w+)"`)
 )
 
 func read(resp *http.Response) (string, error) {

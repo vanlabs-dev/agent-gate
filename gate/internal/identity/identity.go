@@ -16,6 +16,10 @@ type Claims struct {
 	Tenant string
 	// StaticTenant is the tenant when Tenant is empty. Default "local".
 	StaticTenant string
+	// Name is the metadata key of the caller's display name, for example
+	// "azp". It labels requests in the inbox and decides nothing. When empty,
+	// requests carry no name.
+	Name string
 }
 
 // CallerKey is the metadata key of the caller. The inbox reads the ID token
@@ -32,6 +36,16 @@ func (c Claims) CallerKey() string {
 // not a string.
 func (c Claims) CallerOf(claims map[string]any) string {
 	s, _ := claims[c.CallerKey()].(string)
+	return s
+}
+
+// NameOf returns the display name of the caller, or "" when Name is not set or
+// the claim is missing.
+func (c Claims) NameOf(claims map[string]any) string {
+	if c.Name == "" {
+		return ""
+	}
+	s, _ := claims[c.Name].(string)
 	return s
 }
 
