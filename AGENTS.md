@@ -38,5 +38,5 @@ Stop and ask the maintainer before you:
 - Run a command that creates, changes, starts or deletes a cloud resource, for example `terraform apply` or `az aks start`.
 - Do anything else that spends money.
 - Change the decision in an accepted ADR. Draft a new ADR with status "Proposed" in its place.
-- Run `make demo-agent ARGS=--foundry`. Each run spends money on model tokens.
+- Run `make demo-agent ARGS=--foundry`, or press **Run with the model** on the status page. Each run spends money on model tokens.
 - Start work that is outside the current roadmap phase, or that the vision lists as a non-goal.

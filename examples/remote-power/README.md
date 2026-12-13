@@ -43,6 +43,7 @@ The status page also holds the demo controls, so the whole demo runs from the br
 - **Run the agent** starts the scripted agent. **Try a denied call** makes the call that policy denies. **Reset the storm** puts the sites back to the start and stops a run.
 - The terminal beside them shows what the agent prints, line by line. While the agent waits, it links to the request in the inbox. <http://localhost:8090/agent> shows the terminal alone, for a narrow window beside the inbox.
 - The agent runs inside the status server, but it signs in to Dex as `power-agent` and makes every call through the gateway, the same as `make demo-agent`.
+- **Run with the model** runs the same agent with the Foundry model choosing each call. It needs `make demo-model` first: see below.
 - `REMOTE_POWER_DEMO_CONTROLS=1` in `deploy/gate.yaml` turns them on. They have no sign-in, so they are for a local cluster only.
 
 Both screens use the Geist fonts under the SIL Open Font License, in `gate/internal/inbox/static/OFL.txt`.
@@ -71,6 +72,16 @@ make demo-agent ARGS=--foundry
 The run prints its tokens, and its cost when the prices are set. A run uses at most 6 tool calls. A run on `gpt-4.1-mini` used about 2,000 tokens: see the [cost model](../../docs/cost-model.md).
 
 Each run spends money, so `AGENTS.md` asks a coding agent to check with the maintainer first.
+
+### From the status page
+
+The pod has no Azure CLI, so sign it in from your machine. With `az login` done and the `FOUNDRY_*` settings above exported:
+
+```sh
+make demo-model    # the page offers Run with the model within a minute
+```
+
+It puts the model settings and a Foundry access token in the Secret `foundry`, which the status server reads. No key is stored, and the token expires within about an hour; the page shows the minutes left. Run it again to renew. Each run spends tokens, and the terminal ends with the token count and cost.
 
 ## How it works
 

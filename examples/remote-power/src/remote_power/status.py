@@ -5,6 +5,7 @@ from importlib.resources import files
 
 from remote_power.console import Console, State, kind
 from remote_power.fleet import AT_RISK_HOURS, GENERATORS, Fleet, Site
+from remote_power.model import Settings
 
 # The runway axis runs to the longest fuel load, so a dispatch fits on it.
 AXIS_HOURS = 24
@@ -138,9 +139,26 @@ def table_row(s: Site) -> str:
     )
 
 
-def console_panel(console: Console, inbox_url: str, back: str) -> str:
+def model_note(model: Settings | None, now: float) -> tuple[bool, str]:
+    """Whether a model run may start, and the line under the controls."""
+    if model is None:
+        return False, "To run with the model, sign in with <code>make demo-model</code>."
+    left = model.minutes_left(now)
+    if left == 0:
+        return False, "The model sign-in has expired. Run <code>make demo-model</code> again."
+    return True, (
+        f"{escape(model.model)} in Microsoft Foundry, signed in for {left} min. "
+        "Each model run spends tokens."
+    )
+
+
+def console_panel(
+    console: Console, inbox_url: str, back: str, model: Settings | None = None, now: float = 0
+) -> str:
     """The agent's controls and a terminal with what it prints."""
     busy = " disabled" if console.busy else ""
+    ready, note = model_note(model, now)
+    model_off = "" if ready and not console.busy else " disabled"
     lines = "\n".join(
         f'<li class="{kind(line.text)}">{escape(line.text) or "&nbsp;"}</li>'
         for line in console.lines
@@ -169,8 +187,10 @@ def console_panel(console: Console, inbox_url: str, back: str) -> str:
 <header><h2>Agent</h2><span class="state {console.state.name.lower()}">{console.state.value}</span>{status_link}</header>
 <div class="controls">
 <form method="post" action="/demo/run?back={back}"><button class="btn invert"{busy}>Run the agent</button></form>
+<form method="post" action="/demo/model?back={back}"><button class="btn model"{model_off}>Run with the model</button></form>
 <form method="post" action="/demo/denied?back={back}"><button class="btn dark"{busy}>Try a denied call</button></form>
 <form method="post" action="/demo/reset?back={back}"><button class="btn dark">Reset the storm</button></form>
+<p class="model-note">{note}</p>
 </div>
 <div class="term"><div class="scroll"><ol>
 {lines}
@@ -178,7 +198,9 @@ def console_panel(console: Console, inbox_url: str, back: str) -> str:
 </aside>"""
 
 
-def console_page(console: Console, inbox_url: str = "") -> str:
+def console_page(
+    console: Console, inbox_url: str = "", model: Settings | None = None, now: float = 0
+) -> str:
     """The terminal alone, for a narrow window beside the inbox."""
     return f"""<!doctype html>
 <html lang="en">
@@ -190,13 +212,19 @@ def console_page(console: Console, inbox_url: str = "") -> str:
 <link rel="stylesheet" href="/static/status.css">
 </head>
 <body class="console-only">
-{console_panel(console, inbox_url, "/agent")}
+{console_panel(console, inbox_url, "/agent", model, now)}
 </body>
 </html>
 """
 
 
-def page(fleet: Fleet, now: float, inbox_url: str = "", console: Console | None = None) -> str:
+def page(
+    fleet: Fleet,
+    now: float,
+    inbox_url: str = "",
+    console: Console | None = None,
+    model: Settings | None = None,
+) -> str:
     """The status page. Sites at risk come first."""
     order = {"risk": 0, "sent": 1, "battery": 2, "generator": 3, "mains": 4}
     sites = sorted(fleet.sites(), key=lambda s: (order[state(s)[0]], s.hours_left))
@@ -216,7 +244,7 @@ def page(fleet: Fleet, now: float, inbox_url: str = "", console: Console | None 
         "generators": generators(fleet, now),
         "rows": "\n".join(table_row(s) for s in sites),
         "count": str(len(sites)),
-        "console": console_panel(console, inbox_url, "/") if console else "",
+        "console": console_panel(console, inbox_url, "/", model, now) if console else "",
         "body_class": "with-console" if console else "",
         "refresh": "1" if console and console.busy else "2",
     }.items():

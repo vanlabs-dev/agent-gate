@@ -44,7 +44,7 @@ e2e-gate e2e-gate-deploy e2e-gate-run: IMAGES := $(STUBS_IMAGE)=test/extmcp $(GA
 
 DEMO := examples/remote-power
 DEMO_CLUSTER := agent-gate-demo
-DEMO_TARGETS := demo demo-deploy demo-agent demo-denied demo-audit demo-reset
+DEMO_TARGETS := demo demo-deploy demo-agent demo-denied demo-audit demo-reset demo-model
 $(DEMO_TARGETS): E2E := $(DEMO)
 $(DEMO_TARGETS): CLUSTER := $(DEMO_CLUSTER)
 $(DEMO_TARGETS): NS := agent-gate-demo
@@ -181,6 +181,21 @@ demo-deploy:
 # ARGS=--foundry runs the agent with a model in Microsoft Foundry.
 demo-agent:
 	@cd $(DEMO) && uv run --locked --all-extras remote-power-agent $(ARGS)
+
+# Lets the status page run the agent with the Foundry model. It needs `az login`
+# and FOUNDRY_PROJECT_ENDPOINT and FOUNDRY_MODEL, as for ARGS=--foundry. The
+# access token goes to the cluster through stdin, and expires within about an hour.
+demo-model:
+	@test -n "$$FOUNDRY_PROJECT_ENDPOINT" -a -n "$$FOUNDRY_MODEL" || \
+		{ echo "Set FOUNDRY_PROJECT_ENDPOINT and FOUNDRY_MODEL first."; exit 1; }
+	@expires=$$(az account get-access-token --scope https://ai.azure.com/.default \
+		--query expires_on -o tsv) && \
+	az account get-access-token --scope https://ai.azure.com/.default --query accessToken -o tsv | \
+	kubectl -n $(NS) create secret generic foundry --from-file=token=/dev/stdin \
+		--from-literal=endpoint="$$FOUNDRY_PROJECT_ENDPOINT" --from-literal=model="$$FOUNDRY_MODEL" \
+		--from-literal=price_in="$$FOUNDRY_PRICE_IN" --from-literal=price_out="$$FOUNDRY_PRICE_OUT" \
+		--from-literal=expires_on="$$expires" --dry-run=client -o yaml | kubectl apply -f - >/dev/null && \
+	echo "Signed in until $$(date -d @$$expires +%H:%M). The status page offers the model within a minute."
 
 demo-denied:
 	@cd $(DEMO) && uv run --locked --all-extras remote-power-agent --try-denied

@@ -19,6 +19,7 @@ from remote_power.gated import GatedTools, Status, token
 
 GATEWAY = "http://127.0.0.1:8080/mcp"
 RUN_HOURS = 12
+TASK = "A storm cut the mains at several sites. Send a generator where it matters most."
 
 
 # A job runs in an open session: the MCP client, the gated tools and the output.
@@ -104,7 +105,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--task",
-        default="A storm cut the mains at several sites. Send a generator where it matters most.",
+        default=TASK,
         help="the task for the model",
     )
     args = parser.parse_args()
