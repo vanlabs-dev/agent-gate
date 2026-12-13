@@ -7,8 +7,10 @@ package inbox
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -32,7 +34,23 @@ const preLifetime = 10 * time.Minute
 //go:embed templates/*.html
 var templateFS embed.FS
 
-var templates = template.Must(template.ParseFS(templateFS, "templates/*.html"))
+// style is the one stylesheet of the inbox, inline in each page. The
+// Content-Security-Policy allows it by its hash and allows no other style.
+//
+//go:embed style.css
+var style string
+
+var templates = template.Must(template.New("").
+	Funcs(template.FuncMap{"style": func() template.CSS { return template.CSS(style) }}).
+	ParseFS(templateFS, "templates/*.html"))
+
+// csp is the Content-Security-Policy of every response.
+var csp = "default-src 'none'; style-src '" + styleHash(style) + "'; form-action 'self'; frame-ancestors 'none'"
+
+func styleHash(css string) string {
+	sum := sha256.Sum256([]byte(css))
+	return "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
+}
 
 // Server serves the inbox.
 type Server struct {
@@ -85,7 +103,7 @@ func (s *Server) Handler() http.Handler {
 func headers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
@@ -147,6 +165,15 @@ func (s *Server) form(h handler) http.HandlerFunc {
 	}
 }
 
+// shown is the name of the signed-in human on each page: the email claim when
+// there is one, else the approver id. Decisions always use the id.
+func shown(sess Session) string {
+	if e, ok := sess.Claims["email"].(string); ok && e != "" {
+		return e
+	}
+	return sess.Approver
+}
+
 func approverOf(sess Session) approval.Approver {
 	return approval.Approver{ID: sess.Approver, Claims: sess.Claims}
 }
@@ -175,7 +202,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, sess Session) {
 			items = append(items, listItem{p.Ref, p.Tool, p.Target, p.Agent, stamp(p.CreatedAt), stamp(p.ExpiresAt)})
 		}
 	}
-	s.render(w, http.StatusOK, "list.html", map[string]any{"Approver": sess.Approver, "CSRF": sess.CSRF, "Items": items})
+	s.render(w, http.StatusOK, "list.html", map[string]any{"Approver": shown(sess), "CSRF": sess.CSRF, "Items": items})
 }
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
@@ -204,7 +231,7 @@ func (s *Server) request(w http.ResponseWriter, r *http.Request, sess Session) {
 	}
 	open := req.Status == approval.Pending && s.now().Before(req.ExpiresAt)
 	s.render(w, http.StatusOK, "request.html", map[string]any{
-		"Approver": sess.Approver, "CSRF": sess.CSRF, "R": req, "Arguments": args.String(),
+		"Approver": shown(sess), "CSRF": sess.CSRF, "R": req, "Arguments": args.String(),
 		"Created": stamp(req.CreatedAt), "Expires": stamp(req.ExpiresAt),
 		"Forms": open && !caller, "Caller": caller,
 	})

@@ -299,7 +299,7 @@ func TestHeaders(t *testing.T) {
 	f := newFixture(t)
 	h := f.signIn("u-human", humanClaims)
 	want := map[string]string{
-		"Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
+		"Content-Security-Policy": "default-src 'none'; style-src '" + styleHash(style) + "'; form-action 'self'; frame-ancestors 'none'",
 		"X-Content-Type-Options":  "nosniff",
 		"Referrer-Policy":         "no-referrer",
 		"Cache-Control":           "no-store",
@@ -314,6 +314,37 @@ func TestHeaders(t *testing.T) {
 	}
 	if w := f.do(http.MethodPost, "/logout", &h, url.Values{"csrf": {h.CSRF}}); w.Header().Get("Cache-Control") != "no-store" {
 		t.Error("no headers on logout")
+	}
+}
+
+// The style element must hold exactly the hashed stylesheet, or the browser
+// drops it.
+func TestStyleMatchesHash(t *testing.T) {
+	f := newFixture(t)
+	w := f.do(http.MethodPost, "/logout", nil, url.Values{})
+	body := w.Body.String()
+	_, rest, ok := strings.Cut(body, "<style>")
+	css, _, ok2 := strings.Cut(rest, "</style>")
+	if !ok || !ok2 {
+		t.Fatalf("no style element: %s", body)
+	}
+	if want := "'" + styleHash(css) + "'"; !strings.Contains(w.Header().Get("Content-Security-Policy"), want) {
+		t.Fatalf("policy %q lacks %s", w.Header().Get("Content-Security-Policy"), want)
+	}
+	if strings.Contains(w.Header().Get("Content-Security-Policy"), "unsafe-inline") {
+		t.Fatal("unsafe-inline in the policy")
+	}
+}
+
+func TestShownName(t *testing.T) {
+	f := newFixture(t)
+	h := f.signIn("u-human", humanClaims)
+	if body := f.do(http.MethodGet, "/", &h, nil).Body.String(); !strings.Contains(body, "Signed in as human@agent-gate.test.") {
+		t.Fatalf("email not shown: %s", body)
+	}
+	n := f.signIn("u-noemail", map[string]any{"sub": "u-noemail"})
+	if body := f.do(http.MethodGet, "/", &n, nil).Body.String(); !strings.Contains(body, "Signed in as u-noemail.") {
+		t.Fatalf("id not shown: %s", body)
 	}
 }
 
