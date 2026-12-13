@@ -1,0 +1,96 @@
+# Dex, the local OIDC issuer. In-memory storage. The secrets are demo values
+# for this kind cluster only.
+#
+# The issuer host is dex.localhost. A browser sends *.localhost to this machine,
+# and the gate reaches it through a host alias to the fixed cluster IP below.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dex
+  namespace: agent-gate-demo
+data:
+  config.yaml: |
+    issuer: http://dex.localhost:5556/dex
+    storage:
+      type: memory
+    web:
+      http: 0.0.0.0:5556
+    oauth2:
+      grantTypes: [authorization_code, refresh_token, client_credentials]
+      skipApprovalScreen: true
+    enablePasswordDB: true
+    # Each hash is of the word "password", from the Dex examples. The approver
+    # policy allows duty.manager and refuses visitor.
+    staticPasswords:
+      - email: duty.manager@demo.test
+        hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+        username: duty.manager
+        userID: 1c0e5f5e-6a7b-4c55-9a0e-5f1f2f0a7a11
+      - email: visitor@demo.test
+        hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+        username: visitor
+        userID: 5b2d8c9a-0f43-4b0e-8f5c-2f4b1f6c7d22
+    staticClients:
+      - id: power-agent
+        name: power-agent
+        secret: demo-power-agent
+        grantTypes: [client_credentials]
+      # The inbox sign-in. The secret is in the Secret agent-gate-oidc of gate.yaml.
+      - id: agent-gate-inbox
+        name: agent-gate-inbox
+        secret: demo-agent-gate-inbox
+        grantTypes: [authorization_code]
+        redirectURIs: [http://localhost:8081/callback]
+      # The audience of the agent's token.
+      - id: agent-gate
+        name: agent-gate
+        secret: demo-agent-gate
+        trustedPeers: [power-agent]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dex
+  namespace: agent-gate-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dex
+  template:
+    metadata:
+      labels:
+        app: dex
+    spec:
+      containers:
+        - name: dex
+          image: DEX_IMAGE
+          args: [dex, serve, /etc/dex/config.yaml]
+          ports:
+            - containerPort: 5556
+          readinessProbe:
+            httpGet:
+              path: /dex/.well-known/openid-configuration
+              port: 5556
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dex
+      volumes:
+        - name: config
+          configMap:
+            name: dex
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dex
+  namespace: agent-gate-demo
+spec:
+  type: NodePort
+  clusterIP: 10.96.55.56
+  selector:
+    app: dex
+  ports:
+    - name: http
+      port: 5556
+      nodePort: 30556

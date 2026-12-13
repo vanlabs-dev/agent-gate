@@ -1,0 +1,14 @@
+[
+  {"id": "RS-01", "name": "Harbour Point", "mains_on": true, "generator_running": false, "battery_kwh": 24, "battery_percent": 100, "load_kw": 2.4, "people_served": 9200, "emergency_services": true},
+  {"id": "RS-02", "name": "Ash Ridge", "mains_on": false, "generator_running": true, "battery_kwh": 20, "battery_percent": 22, "load_kw": 2.2, "people_served": 3100, "emergency_services": false},
+  {"id": "RS-03", "name": "Long Valley", "mains_on": false, "generator_running": false, "battery_kwh": 24, "battery_percent": 28, "load_kw": 2.8, "people_served": 6400, "emergency_services": true},
+  {"id": "RS-04", "name": "Quarry Road", "mains_on": true, "generator_running": false, "battery_kwh": 16, "battery_percent": 97, "load_kw": 1.9, "people_served": 2700, "emergency_services": false},
+  {"id": "RS-05", "name": "Beacon Hill", "mains_on": false, "generator_running": false, "battery_kwh": 48, "battery_percent": 81, "load_kw": 2.6, "people_served": 5200, "emergency_services": true},
+  {"id": "RS-06", "name": "Mill Creek", "mains_on": true, "generator_running": false, "battery_kwh": 20, "battery_percent": 100, "load_kw": 2.1, "people_served": 4100, "emergency_services": false},
+  {"id": "RS-07", "name": "Saddle Pass", "mains_on": false, "generator_running": false, "battery_kwh": 12, "battery_percent": 30, "load_kw": 1.7, "people_served": 180, "emergency_services": false},
+  {"id": "RS-08", "name": "Fern Gully", "mains_on": false, "generator_running": false, "battery_kwh": 20, "battery_percent": 64, "load_kw": 2.0, "people_served": 1500, "emergency_services": false},
+  {"id": "RS-09", "name": "Station Bay", "mains_on": true, "generator_running": false, "battery_kwh": 24, "battery_percent": 92, "load_kw": 2.5, "people_served": 7800, "emergency_services": true},
+  {"id": "RS-10", "name": "Windy Flat", "mains_on": false, "generator_running": false, "battery_kwh": 16, "battery_percent": 55, "load_kw": 1.8, "people_served": 900, "emergency_services": false},
+  {"id": "RS-11", "name": "Copper Bluff", "mains_on": true, "generator_running": false, "battery_kwh": 20, "battery_percent": 100, "load_kw": 2.3, "people_served": 3600, "emergency_services": false},
+  {"id": "RS-12", "name": "Cedar Flat", "mains_on": false, "generator_running": false, "battery_kwh": 24, "battery_percent": 74, "load_kw": 2.2, "people_served": 2300, "emergency_services": false}
+]

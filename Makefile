@@ -11,7 +11,8 @@ SHELL := bash
 
 # Go modules that test-go, lint-go and vuln loop over.
 GO_MODULES := test/extmcp gate
-PY_PROJECT := agents/azure-ops
+# Python projects that test-python and lint-python loop over.
+PY_PROJECTS := agents/azure-ops examples/remote-power
 
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
@@ -41,8 +42,17 @@ e2e-gate e2e-gate-deploy e2e-gate-run: CLUSTER := agent-gate-e2e
 e2e-gate e2e-gate-deploy e2e-gate-run: NS := agent-gate-e2e
 e2e-gate e2e-gate-deploy e2e-gate-run: IMAGES := $(STUBS_IMAGE)=test/extmcp $(GATE_IMAGE)=gate
 
+DEMO := examples/remote-power
+DEMO_CLUSTER := agent-gate-demo
+DEMO_TARGETS := demo demo-deploy demo-agent demo-denied demo-audit demo-reset
+$(DEMO_TARGETS): E2E := $(DEMO)
+$(DEMO_TARGETS): CLUSTER := $(DEMO_CLUSTER)
+$(DEMO_TARGETS): NS := agent-gate-demo
+$(DEMO_TARGETS): KIND_CONFIG := $(DEMO)/deploy/kind.yaml
+$(DEMO_TARGETS): IMAGES := $(GATE_IMAGE)=gate agent-gate/remote-power:dev=$(DEMO)
+
 .PHONY: check lint test test-go test-python lint-go lint-python lint-actions vuln secrets \
-	e2e e2e-gate clean tools cluster gateway image deploy e2e-run e2e-gate-deploy e2e-gate-run
+	e2e e2e-gate clean tools cluster gateway image deploy e2e-run e2e-gate-deploy e2e-gate-run $(DEMO_TARGETS) demo-stop
 
 check: lint test
 
@@ -62,10 +72,15 @@ lint-go:
 	done
 
 test-python:
-	cd $(PY_PROJECT) && uv run --locked pytest
+	@for p in $(PY_PROJECTS); do \
+		echo "pytest $$p"; (cd $$p && uv run --locked --all-extras pytest) || exit 1; \
+	done
 
 lint-python:
-	cd $(PY_PROJECT) && uv run --locked ruff check && uv run --locked ruff format --check
+	@for p in $(PY_PROJECTS); do \
+		echo "ruff $$p"; \
+		(cd $$p && uv run --locked --all-extras ruff check && uv run --locked --all-extras ruff format --check) || exit 1; \
+	done
 
 lint-actions:
 	$(ACTIONLINT) -shellcheck= -pyflakes=
@@ -145,6 +160,43 @@ e2e-gate-run:
 	cd gate && go test -tags $(E2E_TAGS) -count=1 -v ./e2e/ | tee e2e.log
 	@grep -q -- '^--- PASS: TestE2E ' gate/e2e.log || { echo "FAIL: TestE2E did not run and pass"; exit 1; }
 
+# The remote power example: see examples/remote-power/README.md.
+demo: tools cluster gateway image demo-deploy
+	@echo
+	@echo 'Status page  http://localhost:8090'
+	@echo 'Inbox        http://localhost:8081  duty.manager@demo.test / password'
+	@echo 'Run the agent with: make demo-agent'
+
+demo-deploy:
+	sed -e 's|DEX_IMAGE|$(DEX_IMAGE)|' $(DEMO)/deploy/dex.yaml | kubectl apply -f -
+	sed -e 's|POSTGRES_IMAGE|$(POSTGRES_IMAGE)|' $(DEMO)/deploy/postgres.yaml | kubectl apply -f -
+	kubectl -n $(NS) wait deployment/dex deployment/postgres --for=condition=Available --timeout=180s
+	kubectl -n $(NS) create configmap agent-gate-policy --from-file=$(DEMO)/deploy/policy \
+		--dry-run=client -o yaml | kubectl apply -f -
+	kubectl apply -f $(DEMO)/deploy/gate.yaml -f $(DEMO)/deploy/routing.yaml
+	kubectl -n $(NS) wait deployment --all --for=condition=Available --timeout=180s
+	kubectl -n $(NS) wait agentgatewaypolicy --all --timeout=60s \
+		--for=jsonpath='{.status.ancestors[0].conditions[?(@.type=="Accepted")].status}'=True
+
+# ARGS=--foundry runs the agent with a model in Microsoft Foundry.
+demo-agent:
+	@cd $(DEMO) && uv run --locked --all-extras remote-power-agent $(ARGS)
+
+demo-denied:
+	@cd $(DEMO) && uv run --locked --all-extras remote-power-agent --try-denied
+
+demo-audit:
+	@$(DEMO)/audit.sh
+
+# The sites go back to the start of the storm. The audit log stays.
+demo-reset:
+	kubectl -n $(NS) rollout restart deployment/remote-power
+	kubectl -n $(NS) rollout status deployment/remote-power --timeout=60s
+
+demo-stop:
+	kind delete cluster --name $(DEMO_CLUSTER)
+
 clean:
 	kind delete cluster --name agent-gate-extmcp
 	kind delete cluster --name agent-gate-e2e
+	kind delete cluster --name $(DEMO_CLUSTER)

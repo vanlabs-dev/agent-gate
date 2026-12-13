@@ -1,0 +1,11 @@
+# The ports of the demo on 127.0.0.1. Fixed ports outlive a suspend of the
+# machine, and a port-forward does not.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - {containerPort: 30080, hostPort: 8080, listenAddress: 127.0.0.1} # gateway
+      - {containerPort: 30081, hostPort: 8081, listenAddress: 127.0.0.1} # inbox
+      - {containerPort: 30090, hostPort: 8090, listenAddress: 127.0.0.1} # status page
+      - {containerPort: 30556, hostPort: 5556, listenAddress: 127.0.0.1} # Dex
