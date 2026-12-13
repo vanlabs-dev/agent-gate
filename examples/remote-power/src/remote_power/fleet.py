@@ -82,6 +82,11 @@ class Fleet:
         raw = json.loads((files("remote_power") / "sites.json").read_text())
         return cls([Site(**s) for s in raw], clock=clock)
 
+    def reset(self) -> None:
+        """Back to the start of the storm."""
+        fresh = Fleet.load(self.clock)
+        self._sites, self.generators = fresh._sites, fresh.generators
+
     def sites(self) -> list[Site]:
         return list(self._sites.values())
 

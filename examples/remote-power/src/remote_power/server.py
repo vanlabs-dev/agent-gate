@@ -14,13 +14,19 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, Response
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 
+from remote_power import agent
+from remote_power.console import Console
 from remote_power.fleet import Fleet, FleetError
-from remote_power.status import page
+from remote_power.status import console_page, page
 
 PORT = 8080
-FONTS = {"geist.woff2", "geist-mono.woff2"}
+STATIC = {
+    "geist.woff2": "font/woff2",
+    "geist-mono.woff2": "font/woff2",
+    "status.css": "text/css",
+}
 
 
 def build(fleet: Fleet) -> Starlette:
@@ -63,19 +69,44 @@ def build(fleet: Fleet) -> Starlette:
     # The approval inbox, linked from the status page when it is set.
     inbox_url = os.environ.get("REMOTE_POWER_INBOX_URL", "")
 
+    # Demo controls run the agent from the page. Off unless the deployment turns them on.
+    console = Console(fleet) if os.environ.get("REMOTE_POWER_DEMO_CONTROLS") == "1" else None
+
     @mcp.custom_route("/", methods=["GET"])
     async def status(_: Request) -> Response:
-        return HTMLResponse(page(fleet, time.time(), inbox_url))
+        return HTMLResponse(page(fleet, time.time(), inbox_url, console))
+
+    @mcp.custom_route("/agent", methods=["GET"])
+    async def terminal(_: Request) -> Response:
+        if console is None:
+            return not_found()
+        return HTMLResponse(console_page(console, inbox_url))
+
+    @mcp.custom_route("/demo/{action}", methods=["POST"])
+    async def demo(request: Request) -> Response:
+        action = request.path_params["action"]
+        if console is None or action not in ("run", "denied", "reset"):
+            return not_found()
+        if action == "run":
+            console.start(agent.scripted, "remote-power-agent")
+        elif action == "denied":
+            console.start(agent.denied, "remote-power-agent --try-denied")
+        else:
+            console.reset()
+        back = request.query_params.get("back", "/")
+        return RedirectResponse(back if back in ("/", "/agent") else "/", status_code=303)
 
     @mcp.custom_route("/static/{name}", methods=["GET"])
-    async def font(request: Request) -> Response:
+    async def asset(request: Request) -> Response:
         name = request.path_params["name"]
-        if name not in FONTS:
-            return Response("not found\n", status_code=404, media_type="text/plain")
+        if name not in STATIC:
+            return not_found()
         return Response(
             (files("remote_power") / "static" / name).read_bytes(),
-            media_type="font/woff2",
-            headers={"Cache-Control": "public, max-age=86400"},
+            media_type=STATIC[name],
+            headers={
+                "Cache-Control": "no-cache" if name.endswith(".css") else "public, max-age=86400"
+            },
         )
 
     @mcp.custom_route("/healthz", methods=["GET"])
@@ -86,6 +117,10 @@ def build(fleet: Fleet) -> Starlette:
     # cluster, where the gateway calls it by its service name.
     security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
     return mcp.streamable_http_app(transport_security=security)
+
+
+def not_found() -> Response:
+    return Response("not found\n", status_code=404, media_type="text/plain")
 
 
 def main() -> None:

@@ -3,6 +3,7 @@
 from html import escape
 from importlib.resources import files
 
+from remote_power.console import Console, State, kind
 from remote_power.fleet import AT_RISK_HOURS, GENERATORS, Fleet, Site
 
 # The runway axis runs to the longest fuel load, so a dispatch fits on it.
@@ -137,7 +138,65 @@ def table_row(s: Site) -> str:
     )
 
 
-def page(fleet: Fleet, now: float, inbox_url: str = "") -> str:
+def console_panel(console: Console, inbox_url: str, back: str) -> str:
+    """The agent's controls and a terminal with what it prints."""
+    busy = " disabled" if console.busy else ""
+    lines = "\n".join(
+        f'<li class="{kind(line.text)}">{escape(line.text) or "&nbsp;"}</li>'
+        for line in console.lines
+    )
+    if not lines:
+        lines = '<li class="cmd">$ <span class="cursor"></span></li>'
+    if console.state is State.HELD and inbox_url:
+        foot = (
+            f'Waiting for the duty manager. <a href="{escape(inbox_url)}/requests/'
+            f'{escape(console.ref)}">Review it in the inbox &rarr;</a>'
+        )
+    else:
+        foot = {
+            State.IDLE: "Press Run the agent to start.",
+            State.RUNNING: "The agent is working.",
+            State.HELD: "Waiting for the duty manager.",
+            State.DONE: "The run has finished.",
+            State.FAILED: "The run stopped with an error.",
+        }[console.state]
+    status_link = (
+        '<a class="out" href="/">Status page</a>'
+        if back == "/agent"
+        else ('<a class="out" href="/agent" target="_blank">Open on its own &rarr;</a>')
+    )
+    return f"""<aside class="console" aria-label="Agent">
+<header><h2>Agent</h2><span class="state {console.state.name.lower()}">{console.state.value}</span>{status_link}</header>
+<div class="controls">
+<form method="post" action="/demo/run?back={back}"><button class="btn invert"{busy}>Run the agent</button></form>
+<form method="post" action="/demo/denied?back={back}"><button class="btn dark"{busy}>Try a denied call</button></form>
+<form method="post" action="/demo/reset?back={back}"><button class="btn dark">Reset the storm</button></form>
+</div>
+<div class="term"><div class="scroll"><ol>
+{lines}
+</ol></div><p class="term-foot">{foot}</p></div>
+</aside>"""
+
+
+def console_page(console: Console, inbox_url: str = "") -> str:
+    """The terminal alone, for a narrow window beside the inbox."""
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="1">
+<title>Agent - Remote site power</title>
+<link rel="stylesheet" href="/static/status.css">
+</head>
+<body class="console-only">
+{console_panel(console, inbox_url, "/agent")}
+</body>
+</html>
+"""
+
+
+def page(fleet: Fleet, now: float, inbox_url: str = "", console: Console | None = None) -> str:
     """The status page. Sites at risk come first."""
     order = {"risk": 0, "sent": 1, "battery": 2, "generator": 3, "mains": 4}
     sites = sorted(fleet.sites(), key=lambda s: (order[state(s)[0]], s.hours_left))
@@ -157,6 +216,9 @@ def page(fleet: Fleet, now: float, inbox_url: str = "") -> str:
         "generators": generators(fleet, now),
         "rows": "\n".join(table_row(s) for s in sites),
         "count": str(len(sites)),
+        "console": console_panel(console, inbox_url, "/") if console else "",
+        "body_class": "with-console" if console else "",
+        "refresh": "1" if console and console.busy else "2",
     }.items():
         template = template.replace("{{" + key + "}}", value)
     return template
