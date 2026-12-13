@@ -4,14 +4,14 @@ go 1.27.5
 
 require (
 	github.com/agentgateway/agentgateway/api v0.0.0-20261201153937-b22a72a024a2
-	github.com/coreos/go-oidc/v3 v3.21.0
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/gowebpki/jcs v1.0.2
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/modelcontextprotocol/go-sdk v1.8.0
-	github.com/open-policy-agent/opa v1.22.4
-	golang.org/x/oauth2 v0.37.0
-	google.golang.org/grpc v1.85.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/open-policy-agent/opa v1.23.2
+	golang.org/x/oauth2 v0.38.0
+	google.golang.org/grpc v1.85.1
 	google.golang.org/protobuf v1.36.12
 )
 
