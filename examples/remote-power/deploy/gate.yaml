@@ -1,0 +1,159 @@
+# The gate and the MCP server of the example. `make demo` creates the policy
+# ConfigMap agent-gate-policy from deploy/policy/.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: agent-gate-oidc
+  namespace: agent-gate-demo
+stringData:
+  client-secret: demo-agent-gate-inbox
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-gate
+  namespace: agent-gate-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agent-gate
+  template:
+    metadata:
+      labels:
+        app: agent-gate
+    spec:
+      hostAliases: # the fixed cluster IP of dex.yaml
+        - ip: 10.96.55.56
+          hostnames: [dex.localhost]
+      containers:
+        - name: agent-gate
+          image: agent-gate/gate:dev
+          imagePullPolicy: Never
+          env:
+            - name: AGENT_GATE_DSN
+              value: postgres://postgres@postgres:5432/agent_gate?sslmode=disable
+            - name: AGENT_GATE_POLICY_DIR
+              value: /etc/agent-gate/policy
+            - name: AGENT_GATE_EXPIRY
+              value: 30m
+            - name: AGENT_GATE_CHECKPOINT_EVERY
+              value: "5"
+            - name: AGENT_GATE_INBOX_URL
+              value: http://localhost:8081
+            - name: AGENT_GATE_OIDC_ISSUER
+              value: http://dex.localhost:5556/dex
+            - name: AGENT_GATE_OIDC_CLIENT_ID
+              value: agent-gate-inbox
+            - name: AGENT_GATE_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: agent-gate-oidc
+                  key: client-secret
+          ports:
+            - containerPort: 9001
+            - containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8081
+          volumeMounts:
+            - name: policy
+              mountPath: /etc/agent-gate/policy
+      volumes:
+        - name: policy
+          configMap:
+            name: agent-gate-policy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-gate
+  namespace: agent-gate-demo
+spec:
+  selector:
+    app: agent-gate
+  ports:
+    - name: grpc
+      port: 9001
+      appProtocol: kubernetes.io/h2c
+    - name: http
+      port: 8081
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: remote-power
+  namespace: agent-gate-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: remote-power
+  template:
+    metadata:
+      labels:
+        app: remote-power
+    spec:
+      containers:
+        - name: remote-power
+          image: agent-gate/remote-power:dev
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: remote-power
+  namespace: agent-gate-demo
+spec:
+  selector:
+    app: remote-power
+  ports:
+    - name: http
+      port: 8080
+---
+# The ports that deploy/kind.yaml publishes on 127.0.0.1, with dex in dex.yaml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-gateway
+  namespace: agent-gate-demo
+spec:
+  type: NodePort
+  selector:
+    gateway.networking.k8s.io/gateway-name: gateway
+  ports:
+    - port: 8080
+      nodePort: 30080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-inbox
+  namespace: agent-gate-demo
+spec:
+  type: NodePort
+  selector:
+    app: agent-gate
+  ports:
+    - port: 8081
+      nodePort: 30081
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-status
+  namespace: agent-gate-demo
+spec:
+  type: NodePort
+  selector:
+    app: remote-power
+  ports:
+    - port: 8080
+      nodePort: 30090

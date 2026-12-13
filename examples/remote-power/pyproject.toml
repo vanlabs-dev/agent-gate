@@ -1,0 +1,39 @@
+[project]
+name = "remote-power"
+version = "0.1.0"
+description = "Example: an agent that asks to send generators to remote sites, behind agent-gate. Synthetic data."
+authors = [
+    { name = "vanlabs-dev", email = "vanlabs@pm.me" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "httpx2>=2.18.1",
+    "mcp>=2.3.0",
+]
+
+[project.optional-dependencies]
+foundry = [
+    "agent-framework-foundry>=2.0.0",
+    "azure-identity>=1.27.1",
+]
+
+[project.scripts]
+remote-power-server = "remote_power.server:main"
+remote-power-agent = "remote_power.agent:main"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+required-version = "==0.12.5"
+python-preference = "only-managed"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+line-length = 100

@@ -34,6 +34,19 @@ Add model tokens: capped at US$10 (NZ$17) a month at the gateway.
 
 Expected total: NZ$95 to NZ$110 a month, depending on token use.
 
+## Example model: remote power
+
+`make demo-agent ARGS=--foundry` runs [examples/remote-power](../examples/remote-power/README.md) on `gpt-4.1-mini` (2025-04-14), Global Standard deployment, in the maintainer's subscription. The cluster runs on the laptop, so the model is the only cloud cost.
+
+| Item | Value |
+|---|---|
+| Measured run, 2026-12-13 | 1,970 input tokens, 97 output tokens |
+| Price, not verified | About US$0.44 per million input tokens and US$1.76 per million output tokens ([azurespeed.com](https://www.azurespeed.com/AzureAiModelPricing/Models/openai-gpt-4-1-mini), checked 2026-12-13). The retail price API returned HTTP 429 and the Microsoft page showed no figures |
+| Cost per run | About US$0.001 |
+
+- Global Standard, not the regional Standard type this page asks for. On 2026-12-13 the trial subscription had no regional Standard quota for any chat model in Australia East, and no GPT-5 quota. The example's data is synthetic.
+- The deployment has no fixed cost. Delete the resource group to remove it.
+
 ## Comparison: Azure Container Apps
 
 The consumption plan has no fixed fee and scales to zero ([billing](https://learn.microsoft.com/en-us/azure/container-apps/billing)). With a Postgres Flexible Server B1ms:

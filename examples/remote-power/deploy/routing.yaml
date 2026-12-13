@@ -1,0 +1,98 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: remote-power
+  namespace: agent-gate-demo
+spec:
+  mcp:
+    targets:
+      - name: remote-power
+        static:
+          host: remote-power.agent-gate-demo.svc.cluster.local
+          port: 8080
+          protocol: StreamableHTTP
+---
+# /mcp needs a Dex token.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: mcp
+  namespace: agent-gate-demo
+spec:
+  parentRefs:
+    - name: gateway
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /mcp
+      backendRefs:
+        - name: remote-power
+          group: agentgateway.dev
+          kind: AgentgatewayBackend
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: jwt
+  namespace: agent-gate-demo
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: mcp
+  traffic:
+    jwtAuthentication:
+      mode: Strict
+      providers:
+        - issuer: http://dex.localhost:5556/dex
+          audiences: [agent-gate]
+          jwks:
+            remote:
+              jwksPath: dex/keys
+              backendRef:
+                group: ""
+                kind: Service
+                name: dex
+                port: 5556
+---
+# Each tools/call goes to the gate before and after the upstream call.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: gate
+  namespace: agent-gate-demo
+spec:
+  targetRefs:
+    - group: agentgateway.dev
+      kind: AgentgatewayBackend
+      name: remote-power
+  backend:
+    mcp:
+      guardrails:
+        processors:
+          - remote:
+              backendRef:
+                name: agent-gate
+                port: 9001
+              failureMode: FailClosed
+              metadata:
+                sub: jwt.sub
+              allowedRequestHeaders:
+                - mcp-protocol-version
+            methods:
+              tools/call: Full
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: gate-timeout
+  namespace: agent-gate-demo
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: agent-gate
+  backend:
+    http:
+      requestTimeout: 5s
