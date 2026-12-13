@@ -15,7 +15,11 @@ See [proposal.md](proposal.md). The gate end-to-end test already deploys agentga
 7. **Deny in two places.** Policy denies `disconnect_site_load`, and the server refuses it as well.
 8. **Foundry through Microsoft Agent Framework.** `FoundryChatClient` with `AzureCliCredential`: no key on disk. The MCP tools become function tools whose calls go through `gated.py`. `max_function_calls` limits each run.
 
+9. **`gpt-4.1-mini`, Global Standard.** The trial subscription had no regional Standard quota for a chat model in Australia East on 2026-12-13. The deployment name is configuration, so a regional or Data Zone deployment needs no code change.
+10. **The model acts, the gate asks.** The instructions tell the model not to ask the user to confirm. A first run on the real model stopped to ask, which duplicates the gate.
+
 ## Risks
 
 - The 30-minute expiry is longer than a real deployment would choose. It keeps a request open during a live walkthrough.
+- A rejection leaves one new pending request: the agent's last repeat opens it before the agent stops. It expires on its own.
 - The approver is a Dex user with a known password. The cluster listens on `127.0.0.1` only.

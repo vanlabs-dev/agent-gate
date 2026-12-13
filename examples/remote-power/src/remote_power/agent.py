@@ -43,20 +43,53 @@ async def scripted(tools: GatedTools) -> int:
     return 0 if sent.status is Status.OK else 1
 
 
+CONNECT_TRIES = 5
+
+
 async def run(args: argparse.Namespace) -> int:
+    # A few seconds after `make demo-reset` the gateway can still route to the
+    # old server pod, so the first connection may fail.
+    for attempt in range(1, CONNECT_TRIES + 1):
+        try:
+            return await session(args)
+        except* Exception as group:
+            if not connect_failed(group) or attempt == CONNECT_TRIES:
+                raise
+            print("   the gateway is not ready, trying again in 2 s")
+            await asyncio.sleep(2)
+    return 1
+
+
+def connect_failed(group: BaseExceptionGroup) -> bool:
+    """True when the session never opened, so no tool call was made."""
+    return all(isinstance(e, ConnectionNotOpen) for e in group.exceptions)
+
+
+class ConnectionNotOpen(Exception):
+    """The MCP session did not open."""
+
+
+async def session(args: argparse.Namespace) -> int:
     async with httpx2.AsyncClient(timeout=httpx2.Timeout(30, read=60)) as http:
         http.headers["Authorization"] = f"Bearer {await token(http)}"
         url = os.environ.get("REMOTE_POWER_GATEWAY", GATEWAY)
-        async with Client(streamable_http_client(url, http_client=http)) as client:
-            tools = GatedTools(client)
-            if args.try_denied:
-                await tools.call("disconnect_site_load", {"site_id": "RS-07"})
-                return 0
-            if args.foundry:
-                from remote_power.foundry import ask
+        opened = False
+        try:
+            async with Client(streamable_http_client(url, http_client=http)) as client:
+                opened = True
+                tools = GatedTools(client)
+                if args.try_denied:
+                    await tools.call("disconnect_site_load", {"site_id": "RS-07"})
+                    return 0
+                if args.foundry:
+                    from remote_power.foundry import ask
 
-                return await ask(client, tools, args.task)
-            return await scripted(tools)
+                    return await ask(client, tools, args.task)
+                return await scripted(tools)
+        except Exception as e:
+            if opened:
+                raise
+            raise ConnectionNotOpen(str(e)) from e
 
 
 def main() -> None:

@@ -54,7 +54,9 @@ export FOUNDRY_PRICE_OUT=<US$ per million output tokens>
 make demo-agent ARGS=--foundry
 ```
 
-The run prints its tokens, and its cost when the prices are set. A run uses at most 6 tool calls.
+The run prints its tokens, and its cost when the prices are set. A run uses at most 6 tool calls. A run on `gpt-4.1-mini` used about 2,000 tokens: see the [cost model](../../docs/cost-model.md).
+
+Each run spends money, so `AGENTS.md` asks a coding agent to check with the maintainer first.
 
 ## How it works
 

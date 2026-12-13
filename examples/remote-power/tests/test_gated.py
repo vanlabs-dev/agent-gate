@@ -55,3 +55,10 @@ def test_new_reference_means_the_first_was_closed() -> None:
     answer = call(FakeTools(held("apr_a"), held("apr_b")))
     assert answer.status is Status.REFUSED
     assert "rejected" in answer.text
+
+
+def test_connect_failed_only_for_unopened_sessions() -> None:
+    from remote_power.agent import ConnectionNotOpen, connect_failed
+
+    assert connect_failed(ExceptionGroup("x", [ConnectionNotOpen("no")]))
+    assert not connect_failed(ExceptionGroup("x", [ConnectionNotOpen("no"), ValueError("v")]))
