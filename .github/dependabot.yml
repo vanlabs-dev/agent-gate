@@ -37,3 +37,11 @@ updates:
     groups:
       python:
         patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /examples/remote-power
+    schedule:
+      interval: monthly
+    groups:
+      python:
+        patterns: ["*"]

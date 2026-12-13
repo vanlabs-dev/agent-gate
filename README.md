@@ -95,6 +95,15 @@ The full contract is in the [spec](openspec/specs/agentgateway-integration/spec.
 
 The gate end-to-end test, `make e2e-gate`, runs 22 scenarios against the real gate on its own `kind` cluster, with Dex as the OIDC issuer and Postgres as the store. A human signs in to the inbox through Dex and decides with its forms. The test covers allow, deny, approval in the inbox with one identical replay, the requester rule, the approver policy, sessions and CSRF tokens, expiry, rejection, a call with no identity, an audit export that `agent-gate-audit verify` accepts and rejects after one entry is changed, removed or swapped, and the Phase 1 exit test. The specs are [tool-call-policy](openspec/specs/tool-call-policy/spec.md), [tool-call-approval](openspec/specs/tool-call-approval/spec.md), [approval-inbox](openspec/specs/approval-inbox/spec.md) and [audit-log](openspec/specs/audit-log/spec.md).
 
+## Try it
+
+[`examples/remote-power`](examples/remote-power/) runs the whole loop on one machine. An agent asks to send a generator to a remote site after a storm, a human approves in the inbox, and the audit log proves it. Synthetic data.
+
+```sh
+make demo        # kind cluster, about 3 minutes
+make demo-agent  # then approve at http://localhost:8081
+```
+
 ## Run the checks
 
 Required tools: Go, `uv` and `make`. The check tools run through `go run`, pinned in [`versions.env`](versions.env).
@@ -176,6 +185,7 @@ The [roadmap](docs/roadmap.md) holds every phase and its exit test.
 |---|---|
 | [`gate/`](gate/) | The gate: policy, approvals, audit, the `ExtMcp` adapter, the Postgres store, the `agent-gate-audit` CLI and its end-to-end test |
 | [`test/extmcp/`](test/extmcp/) | The compatibility test: stub gate, stub MCP server, `kind` manifests, pinned versions |
+| [`examples/remote-power/`](examples/remote-power/) | An example agent and MCP server with synthetic data, and `make demo` |
 | [`agents/azure-ops/`](agents/azure-ops/) | The Python project of the ops agent. Scaffold only until Phase 3 |
 | [`docs/`](docs/) | Vision, architecture, decision records, roadmap, cost model, conventions |
 | [`openspec/`](openspec/) | The proposal, design, specs and tasks of each change |

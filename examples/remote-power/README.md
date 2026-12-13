@@ -1,0 +1,66 @@
+# Example: remote site power
+
+An agent helps a duty manager after a storm. Mains power is out at several remote sites, and their batteries are running down. The agent finds the sites at risk and asks to send a generator. agent-gate holds the request until the duty manager approves it in the inbox, then lets the agent's unchanged call through once. Every step goes into the audit log.
+
+The data is synthetic. The sites are invented.
+
+| Tool | Policy | Why |
+|---|---|---|
+| `list_sites_at_risk`, `get_site_power` | Allow | Reading costs nothing |
+| `dispatch_generator(site_id, run_hours)` | Needs approval | A dispatch uses a crew, fuel and one of two generators |
+| `disconnect_site_load(site_id)` | Deny | An agent never takes a site off air |
+
+The server calculates battery hours and ranks the sites. The model, when there is one, only chooses and explains.
+
+## Run it
+
+Required tools: the same as `make e2e-gate` (Go, Docker, `kind`, `kubectl`, Helm 4), plus `uv`. Run each command from the repo root.
+
+```sh
+make demo          # creates the kind cluster agent-gate-demo, about 3 minutes
+```
+
+| What | Where |
+|---|---|
+| Status page | <http://localhost:8090> |
+| Inbox | <http://localhost:8081>. Sign in as `duty.manager@demo.test` with `password` |
+
+In a second terminal:
+
+```sh
+make demo-agent    # the agent asks to send a generator, and waits
+```
+
+Approve the request in the inbox. The agent carries on within 5 seconds, and the status page shows the generator on its way.
+
+```sh
+make demo-denied   # a call that policy denies
+make demo-audit    # verify the audit log, then show that a changed copy fails
+make demo-reset    # the sites go back to the start; the audit log stays
+make demo-stop     # delete the cluster
+```
+
+Sign in as `visitor@demo.test` to see that the approver policy hides the request. A rejection in the inbox stops the agent.
+
+## With a model in Microsoft Foundry
+
+The scripted agent needs no model and no network. With `--foundry`, a model in Microsoft Foundry chooses each call through [Microsoft Agent Framework](https://github.com/microsoft/agent-framework). Sign in with `az login`. No key is stored.
+
+```sh
+export FOUNDRY_PROJECT_ENDPOINT=https://<resource>.services.ai.azure.com/api/projects/<project>
+export FOUNDRY_MODEL=<deployment>
+export FOUNDRY_PRICE_IN=<US$ per million input tokens>    # optional, for the cost line
+export FOUNDRY_PRICE_OUT=<US$ per million output tokens>
+make demo-agent ARGS=--foundry
+```
+
+The run prints its tokens, and its cost when the prices are set. A run uses at most 6 tool calls.
+
+## How it works
+
+- `deploy/kind.yaml` publishes fixed ports on `127.0.0.1`, so the demo survives a laptop suspend.
+- The issuer is `http://dex.localhost:5556/dex`. A browser sends `*.localhost` to this machine. The gate reaches the same name through a host alias to the Dex service.
+- `gated.py` stores a held call and repeats it unchanged every 5 seconds. The approval binds to the exact caller, tool and arguments, so the model is never asked for the call again.
+- Each repeat adds an `approval_required` entry to the audit log. `make demo-audit` folds them when it prints.
+
+The design notes are in [the OpenSpec change](../../openspec/changes/remote-power-example/design.md).

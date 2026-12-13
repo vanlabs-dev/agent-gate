@@ -2,7 +2,7 @@
 
 ## Repo layout
 
-`test/extmcp/`, `gate/`, `agents/azure-ops/` and `versions.env` exist. Each other path is proposed and is created when its phase starts.
+`test/extmcp/`, `gate/`, `agents/azure-ops/`, `examples/remote-power/` and `versions.env` exist. Each other path is proposed and is created when its phase starts.
 
 | Path | Content |
 |---|---|
@@ -10,6 +10,7 @@
 | `test/extmcp/` | The agentgateway compatibility test: a stub gate, a stub MCP server, `kind` manifests and the pinned versions. Its own Go module |
 | `gate/` | The gate, in Go: the policy, approval, audit and canonical encoding packages, the `ExtMcp` adapter, the Postgres store, the `agent-gate-audit` CLI, `kind` manifests, the end-to-end test, and the image pins in `gate/versions.env`. Its own Go module. Only `gate/internal/extmcp` imports the agentgateway bindings, which a `depguard` rule enforces |
 | `agents/azure-ops/` | The reference agent, in Python. A `uv` project with `ruff`, `pytest` and one smoke test. No agent logic before Phase 3 |
+| `examples/remote-power/` | An example: an MCP server with synthetic site data and an agent, scripted or with a model in Microsoft Foundry. A `uv` project with its own `kind` manifests and policy. `make demo` runs it |
 | `infra/` | Terraform |
 | `deploy/` | Helm charts |
 | `docs/` | Vision, architecture, ADRs, roadmap, cost model |
@@ -63,7 +64,7 @@ docs: Add cost model
   | Check | Workflow | Command |
   |---|---|---|
   | `go` | `ci.yml` | `make lint-go`, `make test-go` |
-  | `python` | `ci.yml` | `make lint-python`, `make test-python` |
+  | `python` | `ci.yml` | `make lint-python`, `make test-python`, over `agents/azure-ops/` and `examples/remote-power/` |
   | `govulncheck` | `ci.yml` | `make vuln` |
   | `secrets` | `ci.yml` | `make secrets` |
   | `actionlint` | `ci.yml` | `make lint-actions` |
