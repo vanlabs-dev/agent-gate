@@ -38,6 +38,13 @@ What each screen shows:
 - **Status page:** the site that goes dark first, the battery hours of each site on battery against the 8-hour at-risk line, the two generators, and what the agent may do. After a dispatch, the fuel on its way extends that site's bar. The page refreshes every 2 seconds.
 - **Inbox:** who asks, for which tool, with which arguments, and the policy's reason. The agent's name comes from the `azp` claim of its token, which the route forwards and `AGENT_GATE_AGENT_NAME_CLAIM` names. It is a label: the approval binds to the caller id. The pending list refreshes every 5 seconds.
 
+The status page also holds the demo controls, so the whole demo runs from the browser:
+
+- **Run the agent** starts the scripted agent. **Try a denied call** makes the call that policy denies. **Reset the storm** puts the sites back to the start and stops a run.
+- The terminal beside them shows what the agent prints, line by line. While the agent waits, it links to the request in the inbox. <http://localhost:8090/agent> shows the terminal alone, for a narrow window beside the inbox.
+- The agent runs inside the status server, but it signs in to Dex as `power-agent` and makes every call through the gateway, the same as `make demo-agent`.
+- `REMOTE_POWER_DEMO_CONTROLS=1` in `deploy/gate.yaml` turns them on. They have no sign-in, so they are for a local cluster only.
+
 Both screens use the Geist fonts under the SIL Open Font License, in `gate/internal/inbox/static/OFL.txt`.
 
 ```sh

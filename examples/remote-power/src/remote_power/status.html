@@ -3,153 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="2">
+<meta http-equiv="refresh" content="{{refresh}}">
 <title>Remote site power</title>
-<style>
-@font-face { font-family: Geist; src: url(/static/geist.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
-@font-face { font-family: "Geist Mono"; src: url(/static/geist-mono.woff2) format("woff2"); font-weight: 400; font-display: swap; }
-:root {
-  color-scheme: light;
-  --ground: #f2f4f7; --surface: #fff; --raised: #eef0f3; --border: #e3e6ea; --rule: #eef0f2; --control: #d4d7dc;
-  --text: #0a0a0a; --muted: #5f646b; --primary: #141414; --hue: #1d5fbf; --negative: #b3261e;
-  --radius: 8px; --radius-control: 6px; --gap: 12px; --pad: 24px;
-  --ease-out: cubic-bezier(.23, 1, .32, 1);
-  --font: Geist, Inter, system-ui, sans-serif; --mono: "Geist Mono", ui-monospace, monospace;
-}
-* { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; background: var(--ground); color: var(--text); font: 400 14px/20px var(--font); -webkit-font-smoothing: antialiased; }
-a { color: inherit; text-decoration: none; }
-h1, h2, p, dl, dd, ol, ul { margin: 0; padding: 0; }
-.mono { font-family: var(--mono); font-size: 12px; }
-.num { font-variant-numeric: tabular-nums; }
-.dash { color: var(--muted); }
-:focus-visible { outline: 2px solid var(--hue); outline-offset: 2px; border-radius: 4px; }
-
-.bar { display: flex; align-items: center; gap: 16px; height: 52px; padding: 0 var(--pad); background: var(--surface); border-bottom: 1px solid var(--border); }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 500; }
-.scope { color: var(--muted); }
-.scope::before { content: "/"; margin-right: 12px; color: var(--control); }
-.live { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--muted); }
-.live .short { display: none; }
-.live i { width: 8px; height: 8px; border-radius: 50%; background: #2e7d32; }
-
-/* A centred 1100px column. Row 2 is 2fr + 1fr with a 12px gap: 724 + 12 + 364 = 1100. */
-main { max-width: 1148px; margin: 0 auto; padding: 32px var(--pad) 64px; }
-.head { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 24px; }
-.head > div { min-width: 0; margin-right: auto; }
-h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.01em; }
-.sub { margin-top: 4px; color: var(--muted); font-size: 15px; line-height: 22px; }
-.sub strong { color: var(--text); font-weight: 500; }
-h2 { font-size: 16px; line-height: 24px; font-weight: 600; }
-.btn { display: inline-flex; align-items: center; height: 36px; padding: 0 16px; border-radius: var(--radius-control); font-weight: 500; white-space: nowrap;
-  transition: transform 160ms var(--ease-out), background-color 150ms ease; }
-.btn:active { transform: scale(.97); }
-.btn.primary { background: var(--primary); color: #fff; }
-
-.panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.panel > header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; padding: 16px 20px 0; }
-.panel > header p { color: var(--muted); font-size: 13px; }
-
-/* KPIs: one container split by 1px dividers. */
-.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: var(--gap); }
-.kpi { padding: 16px 20px 18px; min-width: 0; }
-.kpi + .kpi { border-left: 1px solid var(--border); }
-.kpi dt { color: var(--muted); }
-.kpi dd.num { margin-top: 6px; font-size: 24px; line-height: 32px; font-weight: 500; letter-spacing: -.01em; }
-.kpi.lead dd.num { font-size: 32px; line-height: 36px; margin-top: 2px; }
-.kpi dd small { font-size: 15px; color: var(--muted); font-weight: 400; }
-.kpi .note { margin-top: 2px; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-.grid { display: grid; grid-template-columns: 2fr 1fr; gap: var(--gap); margin-bottom: var(--gap); }
-.side { display: grid; gap: var(--gap); align-content: start; }
-
-/* Battery runway: hours left on one 0-24 h axis, the at-risk line at 8 h. */
-.chart { padding: 8px 20px 12px; }
-.axis, .runway li { display: grid; grid-template-columns: 228px minmax(0, 1fr) 92px; gap: 16px; }
-.axis { height: 20px; margin-top: 8px; color: var(--muted); font-size: 12px; }
-.ticks { position: relative; }
-.ticks span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
-.ticks span:first-child { transform: none; }
-.ticks span:last-child { transform: translateX(-100%); }
-.runway { list-style: none; position: relative; }
-.runway li { align-items: center; min-height: 52px; border-top: 1px solid var(--rule); }
-.site { min-width: 0; }
-.site b { display: flex; align-items: center; gap: 8px; font-weight: 500; }
-.site b em { white-space: nowrap; font-style: normal; font-size: 11px; line-height: 18px; padding: 0 6px; border-radius: 4px; background: #e9ebee; color: #3d3d3d; font-weight: 500; }
-.site span { display: block; color: var(--muted); font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.track { position: relative; height: 12px; border-radius: 3px; background: var(--raised); }
-.track::after { content: ""; position: absolute; top: -12px; bottom: -12px; left: var(--line); border-left: 1px dashed var(--negative); }
-.track i { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
-.charge { left: 0; background: var(--hue); }
-.risk .charge { background: var(--negative); }
-.fuel { background: repeating-linear-gradient(135deg, #141414 0 2px, #fff 2px 5px); border: 1px solid #141414; border-radius: 0 3px 3px 0 !important; }
-.hours { text-align: right; font-weight: 500; }
-.hours small { display: block; color: var(--muted); font-size: 12px; line-height: 16px; font-weight: 400; }
-.risk .hours { color: var(--negative); }
-.chart-foot { display: flex; gap: 6px 20px; flex-wrap: wrap; padding: 12px 0 2px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 13px; }
-.chart-foot span { display: inline-flex; align-items: center; gap: 6px; }
-.key { width: 14px; height: 8px; border-radius: 2px; }
-.key.charge { background: var(--hue); }
-.key.risk { background: var(--negative); }
-.key.fuel { border-radius: 2px !important; }
-.key.line { width: 0; height: 12px; border-left: 1px dashed var(--negative); border-radius: 0; }
-
-.slots { list-style: none; padding: 8px 0 6px; }
-.slots li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 20px; }
-.slots li + li { border-top: 1px solid var(--rule); }
-.slots b { font-weight: 500; }
-.slots p { grid-column: 1 / -1; color: var(--muted); }
-.rules { list-style: none; padding: 8px 0 6px; }
-.rules li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 20px; }
-.rules li + li { border-top: 1px solid var(--rule); }
-.rules em { font-style: normal; color: var(--muted); }
-
-.pill { display: inline-flex; flex: none; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; background: #e9ebee; color: #3d3d3d; font-size: 12px; font-weight: 500; white-space: nowrap; }
-.pill.risk { background: #ffedea; color: #831c1e; }
-.pill.battery { background: #fffbeb; color: #92400e; box-shadow: inset 0 0 0 1px #fde68a; }
-.pill.sent { background: #e3edfb; color: #0b3c80; }
-.pill.free { background: #dcfae5; color: #04250e; }
-.pill.deny { background: #ffedea; color: #831c1e; }
-.pill.ask { background: #fffbeb; color: #92400e; box-shadow: inset 0 0 0 1px #fde68a; }
-
-table { width: 100%; border-collapse: collapse; }
-th { padding: 12px 20px 8px; color: var(--muted); font-size: 13px; font-weight: 400; text-align: left; }
-td { padding: 8px 20px; border-top: 1px solid var(--rule); height: 52px; }
-td b { display: block; font-weight: 500; }
-td .mono { color: var(--muted); font-size: 12.5px; }
-th.num, td.num { text-align: right; }
-.foot { margin-top: 16px; color: var(--muted); font-size: 12px; }
-
-@media (max-width: 960px) {
-  .grid { grid-template-columns: 1fr; }
-  .kpis { grid-template-columns: 1fr 1fr; }
-  .kpi:nth-child(3) { border-left: 0; }
-  .kpi:nth-child(n+3) { border-top: 1px solid var(--border); }
-  .table-wrap { overflow-x: auto; }
-  table { min-width: 760px; }
-}
-@media (max-width: 640px) {
-  .bar { padding: 0 16px; }
-  .scope { display: none; }
-  main { padding: 20px 16px 48px; }
-  .head { flex-direction: column; align-items: flex-start; }
-  .axis, .runway li { grid-template-columns: 120px minmax(0, 1fr) 64px; gap: 10px; }
-  .ticks span:nth-child(even) { display: none; }
-  .chart { padding: 8px 14px 12px; }
-  .hours small { display: none; }
-  .site b { flex-wrap: wrap; gap: 2px 6px; }
-  .live .long { display: none; }
-  .live .short { display: inline; }
-}
-@media (prefers-reduced-motion: reduce) { .btn { transition: none; } .btn:active { transform: none; } }
-</style>
+<link rel="stylesheet" href="/static/status.css">
 </head>
-<body>
+<body class="{{body_class}}">
 <header class="bar">
 <span class="brand"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="12" height="11" rx="2" fill="none" stroke="#141414" stroke-width="2"/><rect x="15" y="8.5" width="2.5" height="4" rx="1" fill="#141414"/><rect x="5.5" y="7.5" width="4" height="6" rx=".5" fill="#1d5fbf"/></svg>Remote site power</span>
 <span class="scope">Storm response</span>
 <span class="live"><i aria-hidden="true"></i><span class="long">Live, refreshes every 2 s</span><span class="short">Live</span></span>
 </header>
+<div class="layout">
 <main>
 <div class="head">
 <div>
@@ -204,5 +68,7 @@ th.num, td.num { text-align: right; }
 </section>
 <p class="foot">Synthetic data. The sites are invented.</p>
 </main>
+{{console}}
+</div>
 </body>
 </html>

@@ -105,6 +105,14 @@ spec:
             # The status page links here. The approver opens it in the same browser.
             - name: REMOTE_POWER_INBOX_URL
               value: http://localhost:8081
+            # Demo controls: run the agent from the status page. No sign-in, so local only.
+            - name: REMOTE_POWER_DEMO_CONTROLS
+              value: "1"
+            # From inside the cluster, the agent reaches the gateway and Dex by service name.
+            - name: REMOTE_POWER_GATEWAY
+              value: http://demo-gateway:8080/mcp
+            - name: REMOTE_POWER_TOKEN_URL
+              value: http://dex:5556/dex/token
           ports:
             - containerPort: 8080
           readinessProbe:

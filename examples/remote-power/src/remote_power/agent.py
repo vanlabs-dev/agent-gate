@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import sys
+from collections.abc import Awaitable, Callable
 
 import httpx2
 from mcp import Client
@@ -20,42 +21,52 @@ GATEWAY = "http://127.0.0.1:8080/mcp"
 RUN_HOURS = 12
 
 
-async def scripted(tools: GatedTools) -> int:
+# A job runs in an open session: the MCP client, the gated tools and the output.
+Job = Callable[[Client, GatedTools, Callable[[str], None]], Awaitable[int]]
+
+
+async def scripted(_: Client, tools: GatedTools, say: Callable[[str], None] = print) -> int:
     """Send one generator: sites with emergency services first, then shortest battery."""
     answer = await tools.call("list_sites_at_risk", {})
     if answer.status is not Status.OK:
         return 1
     sites = json.loads(answer.text)["sites"]
     if not sites:
-        print("No site is at risk.")
+        say("No site is at risk.")
         return 0
     for s in sites:
         mark = "  emergency services" if s["emergency_services"] else ""
-        print(
+        say(
             f"   {s['site_id']} {s['name']:<14}{s['battery_hours_left']:>5} h"
             f"{s['people_served']:>7,} people{mark}"
         )
     pick = min(sites, key=lambda s: (not s["emergency_services"], s["battery_hours_left"]))
-    print(f"Choice: {pick['site_id']} {pick['name']}")
+    say(f"Choice: {pick['site_id']} {pick['name']}")
     sent = await tools.call(
         "dispatch_generator", {"site_id": pick["site_id"], "run_hours": RUN_HOURS}
     )
     return 0 if sent.status is Status.OK else 1
 
 
+async def denied(_: Client, tools: GatedTools, say: Callable[[str], None] = print) -> int:
+    """Make one call that policy denies."""
+    await tools.call("disconnect_site_load", {"site_id": "RS-07"})
+    return 0
+
+
 CONNECT_TRIES = 5
 
 
-async def run(args: argparse.Namespace) -> int:
+async def run(job: Job, say: Callable[[str], None] = print) -> int:
     # A few seconds after `make demo-reset` the gateway can still route to the
     # old server pod, so the first connection may fail.
     for attempt in range(1, CONNECT_TRIES + 1):
         try:
-            return await session(args)
+            return await session(job, say)
         except* Exception as group:
             if not connect_failed(group) or attempt == CONNECT_TRIES:
                 raise
-            print("   the gateway is not ready, trying again in 2 s")
+            say("   the gateway is not ready, trying again in 2 s")
             await asyncio.sleep(2)
     return 1
 
@@ -69,7 +80,7 @@ class ConnectionNotOpen(Exception):
     """The MCP session did not open."""
 
 
-async def session(args: argparse.Namespace) -> int:
+async def session(job: Job, say: Callable[[str], None] = print) -> int:
     async with httpx2.AsyncClient(timeout=httpx2.Timeout(30, read=60)) as http:
         http.headers["Authorization"] = f"Bearer {await token(http)}"
         url = os.environ.get("REMOTE_POWER_GATEWAY", GATEWAY)
@@ -77,15 +88,7 @@ async def session(args: argparse.Namespace) -> int:
         try:
             async with Client(streamable_http_client(url, http_client=http)) as client:
                 opened = True
-                tools = GatedTools(client)
-                if args.try_denied:
-                    await tools.call("disconnect_site_load", {"site_id": "RS-07"})
-                    return 0
-                if args.foundry:
-                    from remote_power.foundry import ask
-
-                    return await ask(client, tools, args.task)
-                return await scripted(tools)
+                return await job(client, GatedTools(client, say=say), say)
         except Exception as e:
             if opened:
                 raise
@@ -104,7 +107,18 @@ def main() -> None:
         default="A storm cut the mains at several sites. Send a generator where it matters most.",
         help="the task for the model",
     )
-    sys.exit(asyncio.run(run(parser.parse_args())))
+    args = parser.parse_args()
+    job: Job = scripted
+    if args.try_denied:
+        job = denied
+    elif args.foundry:
+        from remote_power.foundry import ask
+
+        async def foundry(client: Client, tools: GatedTools, _: Callable[[str], None]) -> int:
+            return await ask(client, tools, args.task)
+
+        job = foundry
+    sys.exit(asyncio.run(run(job)))
 
 
 if __name__ == "__main__":
