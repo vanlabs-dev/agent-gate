@@ -119,6 +119,17 @@ spec:
             httpGet:
               path: /healthz
               port: 8080
+          # The model settings and a short-lived access token, from `make demo-model`.
+          # The Secret is optional: without it the page offers no model run.
+          volumeMounts:
+            - name: foundry
+              mountPath: /var/run/foundry
+              readOnly: true
+      volumes:
+        - name: foundry
+          secret:
+            secretName: foundry
+            optional: true
 ---
 apiVersion: v1
 kind: Service

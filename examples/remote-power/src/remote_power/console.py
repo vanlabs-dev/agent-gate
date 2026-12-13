@@ -98,7 +98,7 @@ def leaves(e: BaseException) -> list[BaseException]:
 
 def kind(text: str) -> str:
     """The CSS class of a line, for its colour."""
-    if text.startswith("$"):
+    if text.startswith(("$", "Task: ", "Model: ", "tokens: ")):
         return "cmd"
     if text.startswith("->"):
         return "call"

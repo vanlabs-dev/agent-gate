@@ -5,6 +5,7 @@ It does not authenticate: the gateway and the gate stand in front of it.
 
 import os
 import time
+from collections.abc import Callable
 from importlib.resources import files
 from typing import Any, Literal
 
@@ -19,6 +20,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 from remote_power import agent
 from remote_power.console import Console
 from remote_power.fleet import Fleet, FleetError
+from remote_power.model import Settings
 from remote_power.status import console_page, page
 
 PORT = 8080
@@ -74,20 +76,24 @@ def build(fleet: Fleet) -> Starlette:
 
     @mcp.custom_route("/", methods=["GET"])
     async def status(_: Request) -> Response:
-        return HTMLResponse(page(fleet, time.time(), inbox_url, console))
+        return HTMLResponse(page(fleet, time.time(), inbox_url, console, model()))
 
     @mcp.custom_route("/agent", methods=["GET"])
     async def terminal(_: Request) -> Response:
         if console is None:
             return not_found()
-        return HTMLResponse(console_page(console, inbox_url))
+        return HTMLResponse(console_page(console, inbox_url, model(), time.time()))
 
     @mcp.custom_route("/demo/{action}", methods=["POST"])
     async def demo(request: Request) -> Response:
         action = request.path_params["action"]
-        if console is None or action not in ("run", "denied", "reset"):
+        if console is None or action not in ("run", "model", "denied", "reset"):
             return not_found()
-        if action == "run":
+        settings = model()
+        if action == "model":
+            if settings is not None and settings.minutes_left() > 0:
+                console.start(model_job(settings), "remote-power-agent --foundry")
+        elif action == "run":
             console.start(agent.scripted, "remote-power-agent")
         elif action == "denied":
             console.start(agent.denied, "remote-power-agent --try-denied")
@@ -117,6 +123,21 @@ def build(fleet: Fleet) -> Starlette:
     # cluster, where the gateway calls it by its service name.
     security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
     return mcp.streamable_http_app(transport_security=security)
+
+
+def model() -> Settings | None:
+    """The model settings that `make demo-model` mounted, if any."""
+    return Settings.from_dir()
+
+
+def model_job(settings: Settings) -> agent.Job:
+    async def job(client: Any, tools: Any, say: Callable[[str], None]) -> int:
+        # The Azure packages load only here, when a model run starts.
+        from remote_power.foundry import ask
+
+        return await ask(client, tools, agent.TASK, say, settings)
+
+    return job
 
 
 def not_found() -> Response:
