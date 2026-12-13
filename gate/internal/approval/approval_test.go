@@ -497,3 +497,23 @@ func TestPendingAndGet(t *testing.T) {
 		t.Fatalf("get unknown: %v", err)
 	}
 }
+
+// The display name and the policy reason are stored for the inbox. The name
+// is a label: the same call under another name is the same request.
+func TestRequestLabels(t *testing.T) {
+	f := newFixture(t)
+	c := call("agent-a", "delete_thing", `{"id":"x"}`)
+	c.AgentName = "Agent A"
+	ref := f.needsApproval(t, c)
+	r, err := f.store.Get(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.AgentName != "Agent A" || r.Reason != "delete_thing needs approval" {
+		t.Fatalf("labels: %q %q", r.AgentName, r.Reason)
+	}
+	c.AgentName = "renamed"
+	if again := f.needsApproval(t, c); again != ref {
+		t.Fatalf("a new name made a new request: %s", again)
+	}
+}

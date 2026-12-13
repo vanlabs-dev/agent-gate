@@ -1,9 +1,17 @@
-{{template "head" "Pending requests"}}{{template "signout" .}}
+{{template "head" (page "Pending requests" 5)}}{{template "bar" .}}
+<main>
+<div class="head"><div>
 <h1>Pending requests</h1>
-{{if .Items}}<table>
-<thead><tr><th>Reference</th><th>Tool</th><th>Target</th><th>Caller</th><th>Created</th><th>Expires</th></tr></thead>
-<tbody>
-{{range .Items}}<tr><td><a href="/requests/{{.Ref}}">{{.Ref}}</a></td><td>{{.Tool}}</td><td>{{.Target}}</td><td>{{.Agent}}</td><td>{{.Created}}</td><td>{{.Expires}}</td></tr>
-{{end}}</tbody>
-</table>{{else}}<p>No pending request.</p>{{end}}
+<p class="sub">{{if .Items}}{{len .Items}} {{if eq (len .Items) 1}}call is{{else}}calls are{{end}} held until you decide. The oldest expires <strong>{{(index .Items 0).Expires}}</strong>.{{else}}Nothing is waiting for you.{{end}}</p>
+</div></div>
+<section class="panel" aria-label="Pending requests">
+{{if .Items}}<ul class="rows">
+{{range .Items}}<li><a class="row" href="/requests/{{.Ref}}">
+<span class="what"><b>{{.Agent}}</b> wants to call <code>{{.Tool}}</code> on {{.Target}}<span class="args mono">{{if .Summary}}{{.Summary}}{{else}}no arguments{{end}} · {{.Ref}}</span></span>
+<span class="when num"><b>Expires {{.Expires}}</b>Asked {{.Asked}}</span>
+<span class="btn ghost">Review</span>
+</a></li>
+{{end}}</ul>{{else}}<p class="empty"><b>No pending request.</b>When policy holds an agent's call for you, it appears here.</p>{{end}}
+</section>
+</main>
 {{template "foot"}}

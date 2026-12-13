@@ -3,7 +3,8 @@
 It does not authenticate: the gateway and the gate stand in front of it.
 """
 
-from html import escape
+import os
+import time
 from importlib.resources import files
 from typing import Any, Literal
 
@@ -15,9 +16,11 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from remote_power.fleet import Fleet, FleetError, Site
+from remote_power.fleet import Fleet, FleetError
+from remote_power.status import page
 
 PORT = 8080
+FONTS = {"geist.woff2", "geist-mono.woff2"}
 
 
 def build(fleet: Fleet) -> Starlette:
@@ -57,9 +60,23 @@ def build(fleet: Fleet) -> Starlette:
         # mistake has no effect.
         raise ToolError("not implemented")
 
+    # The approval inbox, linked from the status page when it is set.
+    inbox_url = os.environ.get("REMOTE_POWER_INBOX_URL", "")
+
     @mcp.custom_route("/", methods=["GET"])
     async def status(_: Request) -> Response:
-        return HTMLResponse(page(fleet))
+        return HTMLResponse(page(fleet, time.time(), inbox_url))
+
+    @mcp.custom_route("/static/{name}", methods=["GET"])
+    async def font(request: Request) -> Response:
+        name = request.path_params["name"]
+        if name not in FONTS:
+            return Response("not found\n", status_code=404, media_type="text/plain")
+        return Response(
+            (files("remote_power") / "static" / name).read_bytes(),
+            media_type="font/woff2",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     @mcp.custom_route("/healthz", methods=["GET"])
     async def healthz(_: Request) -> Response:
@@ -69,41 +86,6 @@ def build(fleet: Fleet) -> Starlette:
     # cluster, where the gateway calls it by its service name.
     security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
     return mcp.streamable_http_app(transport_security=security)
-
-
-def state(s: Site) -> tuple[str, str]:
-    """The CSS class and the label of a site."""
-    if s.dispatched_run_hours is not None:
-        return "sent", f"Generator sent, {s.dispatched_run_hours} h fuel"
-    if s.mains_on:
-        return "ok", "Mains on"
-    if s.generator_running:
-        return "ok", "On generator"
-    return ("risk", "On battery, at risk") if s.at_risk else ("battery", "On battery")
-
-
-def row(s: Site) -> str:
-    css, label = state(s)
-    hours = f"{s.hours_left:.1f} h" if s.on_battery else ""
-    critical = "Yes" if s.emergency_services else ""
-    return (
-        f'<tr class="{css}"><td>{escape(s.id)}</td><td>{escape(s.name)}</td>'
-        f'<td><span class="state">{escape(label)}</span></td>'
-        f'<td class="n">{hours}</td><td class="n">{s.battery_percent:.0f}%</td>'
-        f'<td class="n">{s.people_served:,}</td><td>{critical}</td></tr>'
-    )
-
-
-def page(fleet: Fleet) -> str:
-    """The status page. Sites at risk come first."""
-    order = {"risk": 0, "sent": 1, "battery": 2, "ok": 3}
-    sites = sorted(fleet.sites(), key=lambda s: (order[state(s)[0]], s.hours_left))
-    template = (files("remote_power") / "status.html").read_text()
-    return (
-        template.replace("{{rows}}", "\n".join(row(s) for s in sites))
-        .replace("{{at_risk}}", str(len(fleet.at_risk())))
-        .replace("{{generators}}", str(fleet.generators))
-    )
 
 
 def main() -> None:

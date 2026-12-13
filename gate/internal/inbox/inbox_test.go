@@ -190,7 +190,7 @@ func TestApproveAndReject(t *testing.T) {
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/requests/"+ref {
 		t.Fatalf("approve: %d %q", w.Code, w.Header().Get("Location"))
 	}
-	if page := f.do(http.MethodGet, "/requests/"+ref, &h, nil).Body.String(); !strings.Contains(page, `<dd id="status">approved</dd>`) || strings.Contains(page, "<form method=\"post\" action=\"/requests/") {
+	if page := f.do(http.MethodGet, "/requests/"+ref, &h, nil).Body.String(); !strings.Contains(page, `data-status="approved"`) || strings.Contains(page, "<form method=\"post\" action=\"/requests/") {
 		t.Fatalf("page after approval: %s", page)
 	}
 	if w := f.decide(ref, "reject", &h, h.CSRF); w.Code != http.StatusConflict {
@@ -299,7 +299,7 @@ func TestHeaders(t *testing.T) {
 	f := newFixture(t)
 	h := f.signIn("u-human", humanClaims)
 	want := map[string]string{
-		"Content-Security-Policy": "default-src 'none'; style-src '" + styleHash(style) + "'; form-action 'self'; frame-ancestors 'none'",
+		"Content-Security-Policy": "default-src 'none'; style-src '" + styleHash(style) + "'; font-src 'self'; form-action 'self'; frame-ancestors 'none'",
 		"X-Content-Type-Options":  "nosniff",
 		"Referrer-Policy":         "no-referrer",
 		"Cache-Control":           "no-store",
@@ -437,5 +437,51 @@ func TestExpiredSession(t *testing.T) {
 	f.now = f.now.Add(time.Hour)
 	if w := f.do(http.MethodGet, "/", &h, nil); w.Code != http.StatusSeeOther {
 		t.Fatalf("expired session: %d", w.Code)
+	}
+}
+
+func TestRequestLabels(t *testing.T) {
+	f := newFixture(t)
+	v, err := f.gate.Check(context.Background(), approval.Call{Tenant: "local", Agent: "agent-a", AgentName: "Agent A",
+		Target: "stub-mcp", Tool: "delete_thing", Arguments: json.RawMessage(`{"id":"x","n":3}`), Claims: map[string]any{"sub": "agent-a"}})
+	if err != nil || v.Ref == "" {
+		t.Fatalf("held: %+v %v", v, err)
+	}
+	h := f.signIn("u-human", humanClaims)
+	list := f.do(http.MethodGet, "/", &h, nil).Body.String()
+	for _, want := range []string{"<b>Agent A</b> wants to call", "id x · n 3", `http-equiv="refresh"`} {
+		if !strings.Contains(list, want) {
+			t.Errorf("list has no %q", want)
+		}
+	}
+	page := f.do(http.MethodGet, "/requests/"+v.Ref, &h, nil).Body.String()
+	for _, want := range []string{"Agent A wants to call delete_thing", "Policy: delete_thing needs approval.",
+		"<dt>id</dt><dd>x</dd>", "<dt>n</dt><dd>3</dd>", "agent-a"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page has no %q", want)
+		}
+	}
+	if strings.Contains(page, `http-equiv="refresh"`) {
+		t.Error("the request page refreshes under the approver")
+	}
+	f.decide(v.Ref, "approve", &h, h.CSRF)
+	page = f.do(http.MethodGet, "/requests/"+v.Ref, &h, nil).Body.String()
+	for _, want := range []string{"History", "human@agent-gate.test (you)", "Not used yet"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("decided page has no %q", want)
+		}
+	}
+}
+
+func TestFonts(t *testing.T) {
+	f := newFixture(t)
+	w := f.do(http.MethodGet, "/static/geist.woff2", nil, nil)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "font/woff2" || w.Header().Get("Cache-Control") != "public, max-age=86400" {
+		t.Fatalf("font: %d %v", w.Code, w.Header())
+	}
+	for _, path := range []string{"/static/OFL.txt", "/static/nope.woff2"} {
+		if w := f.do(http.MethodGet, path, nil, nil); w.Code != http.StatusNotFound {
+			t.Errorf("%s: %d", path, w.Code)
+		}
 	}
 }

@@ -149,14 +149,14 @@ func (s *Store) Append(ctx context.Context, e audit.Entry) error {
 }
 
 const requestColumns = `ref, call_digest, tenant, agent, target, tool, arguments, status,
-	created_at, expires_at, coalesce(approver, ''), decided_at, used_at`
+	created_at, expires_at, coalesce(approver, ''), decided_at, used_at, agent_name, reason`
 
 func scanRequest(row pgx.Row) (approval.Request, error) {
 	var r approval.Request
 	var args, status string
 	var decided, used *time.Time
 	err := row.Scan(&r.Ref, &r.CallDigest, &r.Tenant, &r.Agent, &r.Target, &r.Tool, &args, &status,
-		&r.CreatedAt, &r.ExpiresAt, &r.Approver, &decided, &used)
+		&r.CreatedAt, &r.ExpiresAt, &r.Approver, &decided, &used, &r.AgentName, &r.Reason)
 	if err != nil {
 		return r, err
 	}
@@ -200,10 +200,10 @@ func (s *Store) UseOrRequest(ctx context.Context, req approval.Request, now time
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO approval_requests
-			(ref, call_digest, tenant, agent, target, tool, arguments, status, created_at, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9)`,
+			(ref, call_digest, tenant, agent, target, tool, arguments, status, created_at, expires_at, agent_name, reason)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11)`,
 			req.Ref, req.CallDigest, req.Tenant, req.Agent, req.Target, req.Tool, string(req.Arguments),
-			req.CreatedAt, req.ExpiresAt); err != nil {
+			req.CreatedAt, req.ExpiresAt, req.AgentName, req.Reason); err != nil {
 			return err
 		}
 		out = req

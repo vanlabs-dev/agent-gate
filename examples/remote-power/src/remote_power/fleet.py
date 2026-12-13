@@ -4,6 +4,8 @@ Code calculates the battery hours, never the model.
 """
 
 import json
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from importlib.resources import files
 from typing import Any
@@ -29,6 +31,8 @@ class Site:
     people_served: int
     emergency_services: bool
     dispatched_run_hours: int | None = None
+    # Seconds since the epoch, when a generator was sent.
+    dispatched_at: float | None = None
 
     @property
     def hours_left(self) -> float:
@@ -63,14 +67,20 @@ class Site:
 
 
 class Fleet:
-    def __init__(self, sites: list[Site], generators: int = GENERATORS) -> None:
+    def __init__(
+        self,
+        sites: list[Site],
+        generators: int = GENERATORS,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         self._sites = {s.id: s for s in sites}
         self.generators = generators
+        self.clock = clock
 
     @classmethod
-    def load(cls) -> Fleet:
+    def load(cls, clock: Callable[[], float] = time.time) -> Fleet:
         raw = json.loads((files("remote_power") / "sites.json").read_text())
-        return cls([Site(**s) for s in raw])
+        return cls([Site(**s) for s in raw], clock=clock)
 
     def sites(self) -> list[Site]:
         return list(self._sites.values())
@@ -96,5 +106,7 @@ class Fleet:
         if self.generators < 1:
             raise FleetError("no generator is available")
         self.generators -= 1
-        self._sites[site_id] = replace(site, dispatched_run_hours=run_hours)
+        self._sites[site_id] = replace(
+            site, dispatched_run_hours=run_hours, dispatched_at=self.clock()
+        )
         return self._sites[site_id]

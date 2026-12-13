@@ -29,3 +29,16 @@ func TestClaims(t *testing.T) {
 		t.Errorf("missing tenant claim: %q", got)
 	}
 }
+
+func TestNameOf(t *testing.T) {
+	m := map[string]any{"sub": "Cgtwb3dlci1hZ2VudA", "azp": "power-agent"}
+	if got := (Claims{Name: "azp"}).NameOf(m); got != "power-agent" {
+		t.Errorf("name claim: %q", got)
+	}
+	if got := (Claims{}).NameOf(m); got != "" {
+		t.Errorf("no name key: %q", got)
+	}
+	if got := (Claims{Name: "azp"}).NameOf(map[string]any{"azp": 7}); got != "" {
+		t.Errorf("non-string name: %q", got)
+	}
+}

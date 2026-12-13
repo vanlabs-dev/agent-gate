@@ -1,4 +1,9 @@
-{{template "head" "Signed out"}}
+{{template "head" (page "Signed out" 0)}}{{template "bar"}}
+<main>
+<section class="panel msg">
 <h1>Signed out</h1>
-<p><a href="/login">Sign in again</a></p>
+<p>Your session has ended in this browser.</p>
+<a class="btn primary" href="/login">Sign in again</a>
+</section>
+</main>
 {{template "foot"}}
