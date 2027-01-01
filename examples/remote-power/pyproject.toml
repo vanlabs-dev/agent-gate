@@ -22,7 +22,7 @@ remote-power-server = "remote_power.server:main"
 remote-power-agent = "remote_power.agent:main"
 
 [build-system]
-requires = ["uv_build>=0.12.5,<0.14.0"]
+requires = ["uv_build>=0.12.5,<0.15.0"]
 build-backend = "uv_build"
 
 [tool.uv]
